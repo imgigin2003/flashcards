@@ -172,8 +172,9 @@ function drawToday(){
 $('today').addEventListener('click',e=>{const b=e.target.closest('button');if(b?.dataset.go)location.hash=b.dataset.go;if(b?.dataset.deck)manage(b.dataset.deck)});
 
 /* ---------- study ---------- */
-function start(q,practice=false){if(!q.length)return;say('');sess={q,done:0,total:q.length,flip:false,practice,undo:null,wrong:0};$('chrome').hidden=true;document.querySelectorAll('.view').forEach(v=>v.hidden=true);$('study').hidden=false;scrollTo(0,0);card()}
-function stop(){sess=null;speechSynthesis?.cancel?.();$('study').hidden=true;$('chrome').hidden=flush();route()}
+function start(q,practice=false){if(!q.length)return;say('');sess={q,done:0,total:q.length,flip:false,practice,undo:null,wrong:0};document.querySelectorAll('.view').forEach(v=>v.hidden=true);$('study').hidden=false;scrollTo(0,0);card()}
+function stop(){sess=null;speechSynthesis?.cancel?.();$('study').hidden=true;flush();route()}
+document.querySelector('nav').addEventListener('click',e=>{if(sess&&e.target.closest('a'))stop()});
 const wordHtml=w=>`<div class="w ${[...w].length>7?'long':''}" lang="ja">${esc(w)}</div>`;
 function card(){
   const s=sess;let it;while((it=s.q[0])&&!find(it.k))s.q.shift();
