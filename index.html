@@ -63,7 +63,7 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 .find{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr);gap:12px}@media(max-width:640px){.find{grid-template-columns:minmax(0,1fr)}}
 </style>
 <main id="cards" class="view" hidden><div class="grid">
-<div class="find"><label class="f">Search<input id="q" type="search" placeholder="Word, reading or meaning"></label><label class="f">Deck<select id="qd"></select></label><label class="f">Show<select id="qs"><option value="all">All cards</option><option value="seen">Cards I have read</option><option value="new">Not read yet</option><option value="hard">Hard for me</option><option value="known">Marked as known</option></select></label></div>
+<div class="find"><label class="f">Search<input id="q" type="search" placeholder="Word, reading or meaning"></label><label class="f">Deck<select id="qd"></select></label><label class="f">Show<select id="qs"><option value="all">All cards</option><option value="seen">Cards I have read</option><option value="new">Not read yet</option><option value="hard">Hard for me</option></select></label></div>
 <div class="box"><p class="sub" id="count" style="margin-bottom:12px"></p><div class="list" id="list"></div><button id="more" style="margin-top:16px" hidden>Show more</button></div></div></main>
 
 <style>
@@ -86,7 +86,7 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 
 <main id="options" class="view" hidden><div class="grid two">
 <section class="box"><h2>Every day</h2><label class="f">New cards per day<input id="perday" type="number" min="0" max="100" inputmode="numeric"></label><label class="f">Order of new cards<select id="order"><option value="seq">Same order as the deck</option><option value="mix">Mixed</option></select></label><label class="f">Question side<select id="dir"><option value="je">Show Japanese, remember the meaning</option><option value="ej">Show the meaning, remember the Japanese</option></select></label><p class="sub">A new day starts at 4 in the morning, so late nights still count as today.</p></section>
-<section class="box"><h2>Sound</h2><label class="c"><input type="checkbox" id="auto">Say the word when I turn the card</label><p class="sub" id="voice"></p><button id="tryv">Try the voice</button></section>
+<section class="box"><h2>Sound</h2><p>Cards stay silent. Press Play sound on a card to hear the word.</p><p class="sub" id="voice"></p><button id="tryv">Try the voice</button></section>
 <section class="box" style="grid-column:1/-1"><h2>Backup</h2><p class="sub">Your cards and progress are saved in this app on this device. Copy a backup now and then and paste it into a Notion page. It also moves your cards to another device.</p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></section>
 </div></main>
 </div>
@@ -97,7 +97,7 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 <script>
 {
 const $=i=>document.getElementById(i),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const S={decks:new Map(),cards:new Map(),prog:new Map(),days:{},opt:{perDay:10,dir:'je',order:'seq',auto:true}};
+const S={decks:new Map(),cards:new Map(),prog:new Map(),days:{},opt:{perDay:10,dir:'je',order:'seq'}};
 let db=null,ready=false,sess=null,imp=null,shown=60,statsExists=false;
 const got={};
 /* ---------- storage: this device, inside the block ---------- */
@@ -135,19 +135,22 @@ addEventListener('visibilitychange',()=>{if(document.hidden)flush();else if(read
 const active=()=>[...S.decks.values()].filter(d=>d.active!==false);
 function*each(filter){for(const[id,c]of[...S.cards].sort((a,b)=>a[0]<b[0]?-1:1)){const d=S.decks.get(c.deck);if(!d||(filter&&!filter(d)))continue;const p=S.prog.get(id)||{};for(let i=0;i<c.c.length;i++)if(c.c[i])yield{id,i,c:c.c[i],p:p[i]?.length?p[i]:null,d}}}
 const on=d=>d.active!==false;
-const find=k=>{const c=S.cards.get(k.id)?.c[k.i];return c&&{...k,c,p:S.prog.get(k.id)?.[k.i]||null}};
-/* a card's memory: [due day, gap in days, ease, right answers, lapses, day first read, last seen ms, known] */
+const find=k=>{const c=S.cards.get(k.id)?.c[k.i];return c&&{...k,c,p:S.prog.get(k.id)?.[k.i]?.length?S.prog.get(k.id)[k.i]:null}};
+/* a card's memory: [due day, gap in days, ease, right answers, lapses, day first read, last seen ms] */
 function next(p,g){const t=today();let[due,iv,ef,ok,la,first]=p;
-  if(iv<1){if(!g)return[t,0,ef,ok,la,first];const n=g===3?4:1;return[t+n,n,ef,ok+1,la,first]}
+  if(iv<1){if(g<2)return[t,0,ef,ok,la,first];const n=g===3?4:1;return[t+n,n,ef,ok+1,la,first]}
   if(!g){ef=Math.max(1.3,ef-.2);return[t,0,ef,0,la+1,first]}
+  /* rated before it is due: the wait so far is what counts, and the gap never shrinks */
+  if(due>t){const e=Math.max(0,t-(due-iv));if(g===1)return[due,iv,ef,ok,la,first];const m=Math.min(365,Math.max(iv+(g===3?1:0),Math.round(e*ef*(g===3?1.4:1))));return[t+m,m,ef,ok,la,first]}
   let n=g===1?Math.max(iv+1,iv*1.2):g===2?Math.max(iv+1,ok<2?3:iv*ef):Math.max(iv+2,(ok<2?3:iv*ef)*1.4);
   ef=g===1?Math.max(1.3,ef-.15):g===3?Math.min(3,ef+.12):ef;n=Math.min(365,Math.round(n));return[t+n,n,ef,ok+1,la,first]}
 const gap=n=>n<1?'soon':n===1?'tomorrow':n<31?n+' days':n<365?Math.round(n/30.4)+' months':'1 year';
+const whenBack=(q,g)=>q[1]<1?(g?'later today':'soon'):gap(q[0]-today());
 const put=(k,p)=>{if(!S.prog.has(k.id))S.prog.set(k.id,{});p[6]=Date.now();S.prog.get(k.id)[k.i]=p;mark(k.id,k.i)};
 const count=(f,n=1)=>{const s={...stat()};s[f]+=n;S.days[today()]=s;statDirty=true;later()};
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 function plan(){const t=today(),due=[],fresh=[];for(const k of each(on))k.p?k.p[0]<=t&&due.push(k):fresh.push(k);if(S.opt.order==='mix')shuffle(fresh);return{due:shuffle(due),fresh,quota:Math.max(0,S.opt.perDay-stat().n)}}
-const lastRead=()=>[...each()].filter(k=>k.p&&!k.p[7]).sort((a,b)=>(b.p[5]-a.p[5])||(b.p[6]-a.p[6])).slice(0,30);
+const lastRead=()=>[...each()].filter(k=>k.p).sort((a,b)=>(b.p[5]-a.p[5])||(b.p[6]-a.p[6])).slice(0,30);
 
 /* ---------- today ---------- */
 function drawToday(){
@@ -158,7 +161,7 @@ function drawToday(){
   const wk=[...Array(7)].map((_,i)=>{const d=t-6+i,x=stat(d);return{l:new Date(d*864e5+432e5).toLocaleDateString('en',{weekday:'narrow',timeZone:'UTC'}),v:x.n+x.r,on:!i&&0||d===t}}),mx=Math.max(10,...wk.map(x=>x.v));
   const decks=[...S.decks.values()].map(d=>{let n=0,seen=0;for(const k of each(x=>x===d)){n++;if(k.p)seen++}return{d,n,seen}});
   el.innerHTML=`<div class="grid"><div class="grid today"><section class="box"><h2>${todo?'Ready for today':s.n+s.r?'Done for today':'Nothing due today'}</h2>
-<div class="nums"><div><b>${nw}</b>new to read</div><div><b>${due.length}</b>to review</div><div><b>${s.n+s.r}</b>done today</div></div>
+<div class="nums"><div><b>${nw}</b>new</div><div><b>${due.length}</b>to review</div><div><b>${s.n+s.r}</b>done today</div></div>
 <div class="row"><button class="main" id="go" ${todo?'':'disabled'}>${todo?'Start':'All done'}</button><button id="again" ${rec?'':'disabled'}>Review my last ${rec||''} cards</button>${!nw&&fresh.length?'<button class="link" id="extra">Read 5 more new cards</button>':''}</div>
 <p class="sub">${todo?`About ${Math.max(1,Math.round((due.length*9+nw*30)/60))} minutes. Reviews come first, then new cards.`:fresh.length?'Come back tomorrow for the next new cards.':'You have read every card. Add another deck when you are ready.'}</p></section>
 <section class="box"><div class="row" style="justify-content:space-between"><h2>This week</h2><span class="sub">${streak?streak+(streak>1?' days in a row':' day in a row'):'Start today'}</span></div><div class="bars">${wk.map(x=>`<div class="${x.on?'on':''}">${x.v||''}<i style="height:${4+x.v/mx*96}px"></i>${x.l}</div>`).join('')}</div></section></div>
@@ -175,34 +178,30 @@ const wordHtml=w=>`<div class="w ${[...w].length>7?'long':''}" lang="ja">${esc(w
 function card(){
   const s=sess;let it;while((it=s.q[0])&&!find(it.k))s.q.shift();
   if(!it){$('study').innerHTML=`<div class="flash"><h2>${s.practice?'Practice finished':'Finished for now'}</h2><p>${s.done} cards${s.wrong?`, ${s.wrong} to look at again`:', all remembered'}.</p><button class="main" id="home">Back to today</button></div>`;$('home').onclick=stop;$('home').focus();flush();return}
-  const k=find(it.k),[w,r,m,x,xm]=k.c,isNew=it.m==='new',ej=S.opt.dir==='ej'&&!isNew,back=isNew||s.flip,kana=r&&r!==w;
+  const k=find(it.k),[w,r,m,x,xm]=k.c,isNew=!k.p,ej=S.opt.dir==='ej'&&!isNew,back=s.flip,kana=r&&r!==w;
   const ex=x?`<div class="x"><p lang="ja">${esc(x)}</p>${xm?`<p class="sub">${esc(xm)}</p>`:''}</div>`:'';
   const full=wordHtml(w)+(kana?`<div class="r" lang="ja">${esc(r)}</div>`:'')+`<div class="m">${esc(m)}</div>`+ex;
   const p=k.p||[today(),0,2.5,0,0,today()];
   $('study').innerHTML=`<div class="bar"><button id="quit">Close</button><div class="meter" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="${s.total}" aria-valuenow="${s.done}"><i style="width:${s.done/s.total*100}%"></i></div><span class="sub">${s.done} of ${s.total}</span><button id="undo" ${s.undo?'':'disabled'}>Undo</button></div>
 <div class="flash" id="flash"><span class="kind">${isNew?'New card':s.practice?'Practice':p[1]<1?'Learning':'Review'}</span>${back?full:ej?`<div class="en">${esc(m)}</div>`:wordHtml(w)}${back&&voice()?'<button id="play">Play sound</button>':''}</div>
-${isNew?`<div class="row"><button class="main" id="read" style="flex:2">I have read it</button><button id="known" style="flex:1">I already know it</button></div><p class="sub">Read it out loud. It comes back in a few cards to test you.</p>`
-:!back?'<button class="main" id="show">Show answer</button>'
-:s.practice?'<div class="row"><button data-g="0" style="flex:1">I forgot</button><button class="main" data-g="2" style="flex:1">I knew it</button></div>'
-:`<div class="rate">${['Again','Hard','Good','Easy'].map((t,g)=>`<button data-g="${g}" class="${g===2?'main':''}">${t}<small>${gap(next(p,g)[1])}</small></button>`).join('')}</div>`}`;
+${!back?'<button class="main" id="show">Show answer</button>'
+:`<div class="rate">${['Again','Hard','Good','Easy'].map((t,g)=>`<button data-g="${g}" class="${g===2?'main':''}">${t}<small>${whenBack(next(p,g),g)}</small></button>`).join('')}</div>`}`;
   $('quit').onclick=stop;$('undo').onclick=undo;
   if($('play'))$('play').onclick=()=>speak(k.c);
   if($('show')){$('show').onclick=flip;$('show').focus({preventScroll:true})}
-  if(isNew){$('read').onclick=()=>readNew(k);$('known').onclick=()=>known(k);$('read').focus({preventScroll:true})}
   $('study').querySelectorAll('[data-g]').forEach(b=>b.onclick=()=>answer(k,+b.dataset.g))}
-function flip(){sess.flip=true;card();if(S.opt.auto)speak(find(sess.q[0].k).c)}
+function flip(){sess.flip=true;card()}
 const keep=k=>{sess.undo={k,p:k.p&&[...k.p],q:[...sess.q],done:sess.done,total:sess.total,wrong:sess.wrong,day:{...stat()}}};
-const step=()=>{sess.flip=false;card();const n=sess?.q[0];if(n?.m==='new'&&S.opt.auto)speak(find(n.k).c)};
-function readNew(k){keep(k);put(k,[today(),0,2.5,0,0,today()]);count('n');const it=sess.q.shift();sess.q.splice(Math.min(4,sess.q.length),0,{k:it.k,m:'quiz'});step()}
-function known(k){keep(k);put(k,[today()+60,60,2.5,2,0,today(),0,1]);sess.q.shift();sess.done++;step()}
-function answer(k,g){keep(k);const it=sess.q.shift();
-  if(!g){sess.wrong++;sess.q.splice(Math.min(3,sess.q.length),0,it)}else sess.done++;
-  if(!sess.practice){const p=k.p||[today(),0,2.5,0,0,today()],fresh=p[1]<1&&p[5]===today();put(k,next(p,g));if(g&&!fresh)count('r');if(!g)count('a')}
+const step=()=>{sess.flip=false;try{speechSynthesis.cancel()}catch{}card()};
+function answer(k,g){keep(k);const it=sess.q.shift(),isNew=!k.p,p=k.p||[today(),0,2.5,0,0,today()],first=p[1]<1&&p[5]===today(),n=next(p,g);
+  if(!g)sess.wrong++;
+  if(n[1]<1)sess.q.splice(Math.min(g?8:3,sess.q.length),0,it);else sess.done++;
+  put(k,n);if(isNew)count('n');else if(g&&!first)count('r');if(!g)count('a');
   step()}
-function undo(){const u=sess.undo;if(!u)return;const m=S.prog.get(u.k.id);if(!sess.practice){if(u.p)m[u.k.i]=u.p;else m[u.k.i]=[];mark(u.k.id,u.k.i);S.days[today()]=u.day;statDirty=true;later()}
+function undo(){const u=sess.undo;if(!u)return;const m=S.prog.get(u.k.id);if(u.p)m[u.k.i]=u.p;else m[u.k.i]=[];mark(u.k.id,u.k.i);S.days[today()]=u.day;statDirty=true;later();
   Object.assign(sess,{q:u.q,done:u.done,total:u.total,wrong:u.wrong,flip:false,undo:null});card()}
 addEventListener('keydown',e=>{if(!sess||e.target.closest('input,textarea,select')||e.metaKey||e.ctrlKey||e.altKey)return;
-  const b=e.key===' '||e.key==='Enter'?($('show')||$('read')||$('home')||$('study').querySelector('[data-g="2"]')):/^[1-4]$/.test(e.key)?$('study').querySelector(`[data-g="${e.key-1}"]`):e.key==='u'?$('undo'):e.key==='r'?$('play'):e.key==='Escape'?$('quit'):null;
+  const b=e.key===' '||e.key==='Enter'?($('show')||$('home')||$('study').querySelector('[data-g="2"]')):/^[1-4]$/.test(e.key)?$('study').querySelector(`[data-g="${e.key-1}"]`):e.key==='u'?$('undo'):e.key==='r'?$('play'):e.key==='Escape'?$('quit'):null;
   if(b&&!(e.key==='Enter'&&e.target.closest('button'))){e.preventDefault();if(!e.repeat)b.click()}});
 
 /* ---------- voice ---------- */
@@ -213,11 +212,11 @@ try{speechSynthesis.addEventListener('voiceschanged',drawVoice)}catch{}
 $('tryv').onclick=()=>speak(['夢','ゆめ']);
 
 /* ---------- my cards ---------- */
-const state=k=>!k.p?'Not read yet':k.p[7]?'Known':k.p[1]<1?'Learning':'Back in '+(k.p[0]-today()<=0?'today’s review':gap(k.p[0]-today()));
+const state=k=>!k.p?'Not read yet':k.p[1]<1?'Learning':'Back in '+(k.p[0]-today()<=0?'today’s review':gap(k.p[0]-today()));
 function drawCards(){
   const sel=$('qd'),v=sel.value;sel.innerHTML='<option value="">All decks</option>'+[...S.decks.values()].map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');sel.value=S.decks.has(v)?v:'';
   const q=$('q').value.trim().toLowerCase(),f=$('qs').value,r=[];
-  for(const k of each(sel.value?d=>d.id===sel.value:null)){if(q&&!k.c.join(' ').toLowerCase().includes(q))continue;if(f==='seen'&&(!k.p||k.p[7])||f==='new'&&k.p||f==='hard'&&!(k.p&&(k.p[4]>1||k.p[2]<2.2))||f==='known'&&!k.p?.[7])continue;r.push(k)}
+  for(const k of each(sel.value?d=>d.id===sel.value:null)){if(q&&!k.c.join(' ').toLowerCase().includes(q))continue;if(f==='seen'&&!k.p||f==='new'&&k.p||f==='hard'&&!(k.p&&(k.p[4]>1||k.p[2]<2.2)))continue;r.push(k)}
   $('count').textContent=r.length?`${r.length} ${r.length===1?'card':'cards'}`:S.decks.size?'No cards match.':'No cards yet. Add a deck first.';
   $('list').innerHTML=r.slice(0,shown).map(k=>`<div class="item"><span class="jw" lang="ja">${esc(k.c[0])}</span><span class="jr" lang="ja">${esc(k.c[1])}</span><span class="jm">${esc(k.c[2])}<br><span class="sub">${esc(state(k))}</span></span><button data-e="${esc(k.id)}|${k.i}" aria-label="Edit ${esc(k.c[0])}">Edit</button></div>`).join('');
   $('more').hidden=r.length<=shown}
@@ -302,8 +301,8 @@ $('one').onsubmit=async e=>{e.preventDefault();if(!db||!ready){say('Your storage
     e.target.reset();$('oneok').textContent=`${c[0]} added.`;$('ow').focus()}catch{say('That word could not be saved. Try again.')}};
 
 /* ---------- options ---------- */
-function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;$('auto').checked=S.opt.auto;drawVoice()}
-let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value,auto:$('auto').checked};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
+function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;drawVoice()}
+let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
 
 /* ---------- backup ---------- */
 const pipe=async(b,T)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(T)).arrayBuffer());
