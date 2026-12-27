@@ -86,11 +86,12 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 <main id="options" class="view" hidden><div class="grid two">
 <section class="box"><h2>Every day</h2><label class="f">New cards per day<input id="perday" type="number" min="0" max="100" inputmode="numeric"></label><label class="f">Order of new cards<select id="order"><option value="seq">Same order as the deck</option><option value="mix">Mixed</option></select></label><label class="f">Question side<select id="dir"><option value="je">Show Japanese, remember the meaning</option><option value="ej">Show the meaning, remember the Japanese</option></select></label><p class="sub">A new day starts at 4 in the morning, so late nights still count as today.</p></section>
 <section class="box"><h2>Sound</h2><p>Cards stay silent. Press Play sound on a card to hear the word.</p><p class="sub" id="voice"></p><button id="tryv">Try the voice</button></section>
-<section class="box" style="grid-column:1/-1"><h2>Backup</h2><p class="sub">Your cards and progress are saved in this app on this device. Copy a backup now and then and paste it into a Notion page. It also moves your cards to another device.</p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></section>
+<section class="box" style="grid-column:1/-1"><h2>Catch up</h2><p>Lost your place, or already know the start of a deck? Mark those words as learned yesterday and they come back in today’s review.</p><button id="catch2">Choose the words</button></section>
+<section class="box" style="grid-column:1/-1"><h2>Backup</h2><p class="sub">Your cards and progress are saved on this device only. Copy a backup once a week and paste it into your Flashcard backups page. It also moves your cards to another device.</p><p class="sub" id="copyst" role="status"></p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></section>
 </div></main>
 </div>
 
-<style>dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:24px;width:min(460px,calc(100vw - 32px))}dialog::backdrop{background:#2a211b88}dialog form{display:grid;gap:13px}</style>
+<style>dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:24px;width:min(460px,calc(100vw - 32px))}dialog::backdrop{background:#2a211b88}dialog form{display:grid;gap:13px}.picks{max-height:min(34vh,280px);overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:4px 14px}.picks label{padding:7px 0;min-height:44px}.picks .jw{font:400 19px/1.4 var(--jp);margin-right:6px}</style>
 <dialog id="dlg" aria-labelledby="dlgt"></dialog>
 
 <script>
@@ -100,15 +101,21 @@ const S={decks:new Map(),cards:new Map(),prog:new Map(),days:{},opt:{perDay:10,d
 let db=null,ready=false,sess=null,imp=null,shown=60,statsExists=false;
 const got={};
 /* ---------- storage: this device, inside the block ---------- */
-const store0=(()=>{const st={},L=[];let idb,q=Promise.resolve();
+/* iPads and iPhones forget an embedded page's database when the app closes, so everything is also kept in a second place that stays */
+const store0=(()=>{const st={},L=[];let idb,box=null,copied='',back=0,q=Promise.resolve();
+  const U=new URL('second-copy/',location.href.split(/[?#]/)[0]).href,soon=(p,ms)=>Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(Error('slow')),ms))]);
+  const twin=async(p,v)=>{if(!box)return;try{v===undefined?await box.delete(U+p):await box.put(U+p,new Response(JSON.stringify(v)));copied='ok'}catch(e){console.error(e);copied='failed'}};
+  const rejoin=async()=>{try{box=await soon(caches.open('negin-flashcards-copy'),5000);const has=new Set();
+    for(const k of await soon(box.keys(),5000)){const p=k.url.slice(U.length);if(!k.url.startsWith(U))continue;has.add(p);if(!(p in st)){const v=await(await box.match(k)).json();st[p]=v;await put(p,v,true);if(p.startsWith('decks/'))back++}}
+    for(const p in st)if(!has.has(p))await twin(p,st[p]);copied='ok'}catch(e){console.error(e);box=null;copied='failed'}};
   const cl=x=>JSON.parse(JSON.stringify(x)),mg=(a,b)=>{for(const k in b)if(b[k]&&typeof b[k]==='object'&&!Array.isArray(b[k])&&a[k]&&typeof a[k]==='object'&&!Array.isArray(a[k]))mg(a[k],b[k]);else a[k]=b[k];return a};
   const open=()=>new Promise((y,n)=>{const r=indexedDB.open('negin-flashcards',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>y(r.result);r.onerror=()=>n(r.error)});
-  const put=(p,v)=>q=q.catch(()=>{}).then(()=>new Promise((y,n)=>{const t=idb.transaction('kv','readwrite'),o=t.objectStore('kv');v===undefined?o.delete(p):o.put(JSON.stringify(v),p);t.oncomplete=()=>y();t.onerror=t.onabort=()=>n(t.error)}));
+  const put=(p,v,only)=>q=q.catch(()=>{}).then(()=>new Promise((y,n)=>{const t=idb.transaction('kv','readwrite'),o=t.objectStore('kv');v===undefined?o.delete(p):o.put(JSON.stringify(v),p);t.oncomplete=()=>y();t.onerror=t.onabort=()=>n(t.error)})).then(()=>only?0:twin(p,v));
   const ds=p=>({id:p.split('/').pop(),exists:p in st,data:()=>p in st?cl(st[p]):undefined,metadata:{fromCache:false}});
   const fire=()=>L.forEach(f=>setTimeout(f,5));
   const doc=p=>({set:async d=>{await put(p,d);st[p]=cl(d);fire()},update:async d=>{if(!(p in st))throw Error('missing');const n=mg(cl(st[p]),cl(d));await put(p,n);st[p]=n;fire()},delete:async()=>{await put(p,undefined);delete st[p];fire()},onSnapshot:f=>{const g=()=>f(ds(p));L.push(g);setTimeout(g,5)}});
   const collection=c=>({onSnapshot:f=>{const g=()=>f({docs:Object.keys(st).filter(p=>p.startsWith(c+'/')).sort().map(ds),metadata:{fromCache:false}});L.push(g);setTimeout(g,5)}});
-  return{start:async()=>{idb=await open();await new Promise((y,n)=>{const c=idb.transaction('kv').objectStore('kv').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return y();try{st[x.key]=JSON.parse(x.value)}catch{}x.continue()};c.onerror=()=>n(c.error)});navigator.storage?.persist?.().catch(()=>{});return{doc,collection}},dump:()=>cl(st),load:async o=>{for(const p of Object.keys(st))if(!(p in o)){await put(p,undefined);delete st[p]}for(const p in o){await put(p,o[p]);st[p]=cl(o[p])}}}})();
+  return{start:async()=>{idb=await open();await new Promise((y,n)=>{const c=idb.transaction('kv').objectStore('kv').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return y();try{st[x.key]=JSON.parse(x.value)}catch{}x.continue()};c.onerror=()=>n(c.error)});await rejoin();navigator.storage?.persist?.().catch(()=>{});return{doc,collection}},copy:()=>({ok:copied==='ok',back}),dump:()=>cl(st),load:async o=>{for(const p of Object.keys(st))if(!(p in o)){await put(p,undefined);delete st[p]}for(const p in o){await put(p,o[p]);st[p]=cl(o[p])}}}})();
 /* ---------- days ---------- */
 const dayOf=(t=Date.now())=>{const d=new Date(t-4*36e5);return Math.floor((d.getTime()-d.getTimezoneOffset()*6e4)/864e5)};
 const today=()=>dayOf(),stat=(d=today())=>S.days[d]||{n:0,r:0,a:0};
@@ -119,7 +126,7 @@ const dirty=new Map();let statDirty=false,saving=false,wait=0;
 const LS='flashcards-unsaved';
 const stash=()=>{try{const o={};for(const[k,v]of dirty)o[k]=[...v].map(i=>[i,S.prog.get(k)?.[i]]);dirty.size||statDirty?localStorage.setItem(LS,JSON.stringify({o,days:{[today()]:stat()}})):localStorage.removeItem(LS)}catch{}};
 function mark(id,i){if(!dirty.has(id))dirty.set(id,new Set());dirty.get(id).add(i);later()}
-function later(ms=900){stash();clearTimeout(wait);wait=setTimeout(flush,ms)}
+function later(ms=300){stash();clearTimeout(wait);wait=setTimeout(flush,ms)}
 async function flush(){
   if(!db||saving||(!dirty.size&&!statDirty))return;saving=true;
   try{
@@ -128,7 +135,7 @@ async function flush(){
     if(flush.bad){flush.bad=0;say('Saved.')}
   }catch(e){flush.bad=(flush.bad||0)+1;say(e?.code==='quota_exceeded'?'Storage is full. Delete a deck you no longer need.':'Not saved yet. Trying again, and keeping your answers in this browser.',true);saving=false;stash();return later(Math.min(30000,2000*flush.bad))}
   saving=false;stash();if(dirty.size||statDirty)later()}
-addEventListener('visibilitychange',()=>{if(document.hidden)flush();else if(ready&&!sess)draw()});
+addEventListener('pagehide',()=>flush());addEventListener('visibilitychange',()=>{if(document.hidden)flush();else if(ready&&!sess)draw()});
 
 /* ---------- cards ---------- */
 const active=()=>[...S.decks.values()].filter(d=>d.active!==false);
@@ -161,12 +168,13 @@ function drawToday(){
   const decks=[...S.decks.values()].map(d=>{let n=0,seen=0;for(const k of each(x=>x===d)){n++;if(k.p)seen++}return{d,n,seen}});
   el.innerHTML=`<div class="grid"><div class="grid today"><section class="box"><h2>${todo?'Ready for today':s.n+s.r?'Done for today':'Nothing due today'}</h2>
 <div class="nums"><div><b>${nw}</b>new</div><div><b>${due.length}</b>to review</div><div><b>${s.n+s.r}</b>done today</div></div>
-<div class="row"><button class="main" id="go" ${todo?'':'disabled'}>${todo?'Start':'All done'}</button><button id="again" ${rec?'':'disabled'}>Review my last ${rec||''} cards</button>${!nw&&fresh.length?'<button class="link" id="extra">Read 5 more new cards</button>':''}</div>
+<div class="row"><button class="main" id="go" ${todo?'':'disabled'}>${todo?'Start':'All done'}</button><button id="again" ${rec?'':'disabled'}>Review my last ${rec||''} cards</button>${!nw&&fresh.length?'<button class="link" id="extra">Read 5 more new cards</button>':''}${fresh.length&&decks.reduce((a,x)=>a+x.seen,0)<100?'<button class="link" id="catch1">I already learned some of these</button>':''}</div>
 <p class="sub">${todo?`About ${Math.max(1,Math.round((due.length*9+nw*30)/60))} minutes. Reviews come first, then new cards.`:fresh.length?'Come back tomorrow for the next new cards.':'You have read every card. Add another deck when you are ready.'}</p></section>
 <section class="box"><div class="row" style="justify-content:space-between"><h2>This week</h2><span class="sub">${streak?streak+(streak>1?' days in a row':' day in a row'):'Start today'}</span></div><div class="bars">${wk.map(x=>`<div class="${x.on?'on':''}">${x.v||''}<i style="height:${4+x.v/mx*96}px"></i>${x.l}</div>`).join('')}</div></section></div>
 <section class="box"><h2 style="margin-bottom:6px">Decks</h2>${decks.map(({d,n,seen})=>`<div class="deck"><div><h3>${esc(d.name)}</h3><span class="sub">${seen} of ${n} read${d.active===false?', paused':''}</span></div><button data-deck="${esc(d.id)}" aria-label="Manage ${esc(d.name)}">Manage</button><div class="meter"><i style="width:${n?seen/n*100:0}%"></i></div></div>`).join('')}</section></div>`;
   $('go').onclick=()=>start([...due.map(k=>({k,m:'quiz'})),...fresh.slice(0,nw).map(k=>({k,m:'new'}))]);
   $('again').onclick=()=>start(shuffle(lastRead()).map(k=>({k,m:'quiz'})),true);
+  if($('catch1'))$('catch1').onclick=catchUp;
   if($('extra'))$('extra').onclick=()=>start(fresh.slice(0,5).map(k=>({k,m:'new'})))}
 $('today').addEventListener('click',e=>{const b=e.target.closest('button');if(b?.dataset.go)location.hash=b.dataset.go;if(b?.dataset.deck)manage(b.dataset.deck)});
 
@@ -238,6 +246,19 @@ function manage(id){const d=S.decks.get(id);if(!d)return;
     dlg.close();const ids=[...S.cards].filter(([,c])=>c.deck===id).map(([x])=>x);S.decks.delete(id);ids.forEach(x=>{S.cards.delete(x);S.prog.delete(x);dirty.delete(x)});draw();
     try{await db.doc('decks/'+id).delete();for(const x of ids){await db.doc('cards/'+x).delete();await db.doc('prog/'+x).delete()}say(`${d.name} was deleted.`)}catch{say('The deck could not be deleted completely. Try again.')}}}
 
+/* ---------- catch up: words learned before, back in today's review ---------- */
+function catchUp(){const ds=[...S.decks.values()];if(!ds.length)return;let n=30;
+  dlg.innerHTML=`<form><h2 id="dlgt">Words you already learned</h2><label class="f">Deck<select id="cd">${ds.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select></label><label class="f">How many, from the start of the deck<input id="cn" type="number" min="1" max="300" inputmode="numeric" value="30"></label><p class="sub">Untick any word you haven’t learned.</p><div class="picks" id="cl"></div><div class="row"><button class="main" id="cok"></button><button type="button" id="cc">Cancel</button></div></form>`;
+  let L=[];const tell=()=>{const m=$('cl').querySelectorAll('input:checked:not(:disabled)').length;$('cok').textContent=m?`Bring back ${m} ${m===1?'word':'words'}`:'No words chosen';$('cok').disabled=!m};
+  const list=()=>{n=Math.min(300,Math.max(0,Math.round(+$('cn').value)||0));L=[...each(d=>d.id===$('cd').value)].slice(0,n);$('cl').innerHTML=L.map((k,i)=>`<label class="c"><input type="checkbox" data-i="${i}" checked ${k.p?'disabled':''}><span><span lang="ja" class="jw">${esc(k.c[0])}</span> <span class="sub">${esc(k.c[2])}${k.p?' (already in your reviews)':''}</span></span></label>`).join('');tell()};
+  $('cd').value=(ds.filter(on).pop()||ds[0]).id;$('cd').onchange=$('cn').oninput=list;$('cl').onchange=tell;$('cc').onclick=()=>dlg.close();list();
+  dlg.querySelector('form').onsubmit=async e=>{e.preventDefault();const t=today(),P=[...$('cl').querySelectorAll('input:checked:not(:disabled)')].map(x=>L[+x.dataset.i]);if(!P.length)return;
+    for(const k of P)put(k,[t,1,2.5,1,0,t-1]);const y=stat(t-1);S.days[t-1]={...y,n:Math.max(y.n,P.length)};const day={[t-1]:S.days[t-1]};
+    dlg.close();location.hash='today';draw();say(`${P.length} ${P.length===1?'word is':'words are'} back, ready in today’s review.`);
+    try{if(statsExists)await db.doc('meta/stats').update({d:day});else{await db.doc('meta/stats').set({d:{...S.days}});statsExists=true}await flush()}catch{later()}};
+  dlg.returnValue='';dlg.showModal()}
+$('catch2').onclick=catchUp;
+
 /* ---------- reading files ---------- */
 const lib=src=>lib[src]??=new Promise((ok,no)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=()=>{delete lib[src];no(new Error('A part of the import tool did not load. Try again.'))};document.head.append(s)});
 const K=/[\u3400-\u9fff々]/,J=/[\u3040-\u30ff\u3400-\u9fff]/;
@@ -304,7 +325,7 @@ $('one').onsubmit=async e=>{e.preventDefault();if(!db||!ready){say('Your storage
     e.target.reset();$('oneok').textContent=`${c[0]} added.`;$('ow').focus()}catch{say('That word could not be saved. Try again.')}};
 
 /* ---------- options ---------- */
-function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;drawVoice()}
+function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;$('copyst').textContent=store0.copy().ok?'Second copy on this device: saved.':'Second copy on this device: not available here, so copy a backup before you close the app.';$('catch2').disabled=!S.decks.size;drawVoice()}
 let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
 
 /* ---------- backup ---------- */
@@ -333,7 +354,7 @@ async function boot(){
   db=await store0.start().catch(e=>{console.error(e);return null});
   if(!db){clearTimeout(slow);$('today').innerHTML='<div class="box"><h2>Your cards can’t open here</h2><p style="margin-top:10px">This browser is blocking storage for embedded pages. Try the Notion app or another browser.</p></div>';return}
   const parts=['decks','cards','prog','stats','options'],fail=e=>{clearTimeout(slow);say(ready?'The connection to your cards was lost. Reload the page to go on.':'Your cards could not be opened. Reload the page to try again.',true)};
-  const arrive=(n,meta)=>{if(meta.fromCache)return;got[n]=1;if(!ready&&parts.every(p=>got[p])){ready=true;clearTimeout(slow);say('');restore();route()}else if(ready&&!sess&&!dlg.open&&view()!=='add')draw()};
+  const arrive=(n,meta)=>{if(meta.fromCache)return;got[n]=1;if(!ready&&parts.every(p=>got[p])){ready=true;clearTimeout(slow);say('');restore();route();if(store0.copy().back)say('Your cards and progress were brought back from the second copy.')}else if(ready&&!sess&&!dlg.open&&view()!=='add')draw()};
   const plain=x=>JSON.parse(JSON.stringify(x));
   db.collection('decks').onSnapshot(s=>{if(s.metadata.fromCache)return;S.decks=new Map(s.docs.map(d=>[d.id,{...d.data(),id:d.id}]).sort((a,b)=>(a[1].added||0)-(b[1].added||0)));arrive('decks',s.metadata)},fail);
   db.collection('cards').onSnapshot(s=>{if(s.metadata.fromCache)return;S.cards=new Map(s.docs.map(d=>[d.id,d.data()]));arrive('cards',s.metadata)},fail);
