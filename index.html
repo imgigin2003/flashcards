@@ -86,13 +86,17 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 <main id="options" class="view" hidden><div class="grid two">
 <section class="box"><h2>Every day</h2><label class="f">New cards per day<input id="perday" type="number" min="0" max="100" inputmode="numeric"></label><label class="f">Order of new cards<select id="order"><option value="seq">Same order as the deck</option><option value="mix">Mixed</option></select></label><label class="f">Question side<select id="dir"><option value="je">Show Japanese, remember the meaning</option><option value="ej">Show the meaning, remember the Japanese</option></select></label><p class="sub">A new day starts at 4 in the morning, so late nights still count as today.</p></section>
 <section class="box"><h2>Sound</h2><p>Cards stay silent. Press Play sound on a card to hear the word.</p><p class="sub" id="voice"></p><button id="tryv">Try the voice</button></section>
-<section class="box" style="grid-column:1/-1"><h2>Catch up</h2><p>Lost your place, or already know the start of a deck? Mark those words as learned yesterday and they come back in today’s review.</p><button id="catch2">Choose the words</button></section>
-<section class="box" style="grid-column:1/-1"><h2>Backup</h2><p class="sub">Your cards and progress are saved on this device only. Copy a backup once a week and paste it into your Flashcard backups page. It also moves your cards to another device.</p><p class="sub" id="copyst" role="status"></p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></section>
+<section class="box" style="grid-column:1/-1"><h2>Catch up</h2><p>Lost your place, or already know the start of a deck? Mark those words with the day you learned them, and they come back for review on the right day.</p><button id="catch2">Choose the words</button></section>
+<section class="box" style="grid-column:1/-1"><h2>Online saving</h2><p>Keeps your cards and progress in your own private GitHub repository, so they are still here after the app closes, on every device.</p><p class="sub" id="onst" role="status"></p>
+<form id="onform" class="grid" style="width:100%;gap:11px"><label class="f">Repository, like name/flashcards-data<input id="onrepo" required autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off"></label><label class="f">Access key<input id="onkey" type="password" required autocomplete="off"></label><div class="row"><button class="main" id="onok">Connect</button></div></form>
+<div id="onrow" class="grid" style="width:100%;gap:11px" hidden><p class="sub">Put this link in your Notion block instead of the old one. It holds your key, so keep that Notion page private.</p><div class="row"><button class="main" id="onlink">Copy my Notion link</button><button id="onnow">Save now</button><button class="link" id="onoff">Disconnect this device</button></div></div></section>
+<section class="box" style="grid-column:1/-1"><h2>Backup</h2><p class="sub">Copy a backup now and then and paste it into your Flashcard backups page. It can also move your cards to another device.</p><p class="sub" id="copyst" role="status"></p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></section>
 </div></main>
 </div>
 
 <style>dialog{border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:24px;width:min(460px,calc(100vw - 32px))}dialog::backdrop{background:#2a211b88}dialog form{display:grid;gap:13px}.picks{max-height:min(34vh,280px);overflow-y:auto;border:1px solid var(--line);border-radius:10px;padding:4px 14px}.picks label{padding:7px 0;min-height:44px}.picks .jw{font:400 19px/1.4 var(--jp);margin-right:6px}</style>
 <dialog id="dlg" aria-labelledby="dlgt"></dialog>
+<p id="cloudbad" role="status" hidden style="position:fixed;left:12px;right:12px;bottom:12px;z-index:5;margin:0 auto;max-width:560px;padding:10px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink)"></p>
 
 <script>
 {
@@ -102,7 +106,7 @@ let db=null,ready=false,sess=null,imp=null,shown=60,statsExists=false;
 const got={};
 /* ---------- storage: this device, inside the block ---------- */
 /* iPads and iPhones forget an embedded page's database when the app closes, so everything is also kept in a second place that stays */
-const store0=(()=>{const st={},L=[];let idb,box=null,copied='',back=0,q=Promise.resolve();
+const store0=(()=>{const st={},L=[];let idb,base={cards:{},progress:{}},kick=()=>{},box=null,copied='',back=0,q=Promise.resolve();
   const U=new URL('second-copy/',location.href.split(/[?#]/)[0]).href,soon=(p,ms)=>Promise.race([p,new Promise((_,n)=>setTimeout(()=>n(Error('slow')),ms))]);
   const twin=async(p,v)=>{if(!box)return;try{v===undefined?await box.delete(U+p):await box.put(U+p,new Response(JSON.stringify(v)));copied='ok'}catch(e){console.error(e);copied='failed'}};
   const rejoin=async()=>{try{box=await soon(caches.open('negin-flashcards-copy'),5000);const has=new Set();
@@ -113,9 +117,66 @@ const store0=(()=>{const st={},L=[];let idb,box=null,copied='',back=0,q=Promise.
   const put=(p,v,only)=>q=q.catch(()=>{}).then(()=>new Promise((y,n)=>{const t=idb.transaction('kv','readwrite'),o=t.objectStore('kv');v===undefined?o.delete(p):o.put(JSON.stringify(v),p);t.oncomplete=()=>y();t.onerror=t.onabort=()=>n(t.error)})).then(()=>only?0:twin(p,v));
   const ds=p=>({id:p.split('/').pop(),exists:p in st,data:()=>p in st?cl(st[p]):undefined,metadata:{fromCache:false}});
   const fire=()=>L.forEach(f=>setTimeout(f,5));
-  const doc=p=>({set:async d=>{await put(p,d);st[p]=cl(d);fire()},update:async d=>{if(!(p in st))throw Error('missing');const n=mg(cl(st[p]),cl(d));await put(p,n);st[p]=n;fire()},delete:async()=>{await put(p,undefined);delete st[p];fire()},onSnapshot:f=>{const g=()=>f(ds(p));L.push(g);setTimeout(g,5)}});
+  const doc=p=>({set:async d=>{st[p]=cl(d);kick();await put(p,d);fire()},update:async d=>{if(!(p in st))throw Error('missing');const n=mg(cl(st[p]),cl(d));st[p]=n;kick();await put(p,n);fire()},delete:async()=>{delete st[p];kick();await put(p,undefined);fire()},onSnapshot:f=>{const g=()=>f(ds(p));L.push(g);setTimeout(g,5)}});
   const collection=c=>({onSnapshot:f=>{const g=()=>f({docs:Object.keys(st).filter(p=>p.startsWith(c+'/')).sort().map(ds),metadata:{fromCache:false}});L.push(g);setTimeout(g,5)}});
-  return{start:async()=>{idb=await open();await new Promise((y,n)=>{const c=idb.transaction('kv').objectStore('kv').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return y();try{st[x.key]=JSON.parse(x.value)}catch{}x.continue()};c.onerror=()=>n(c.error)});await rejoin();navigator.storage?.persist?.().catch(()=>{});return{doc,collection}},copy:()=>({ok:copied==='ok',back}),dump:()=>cl(st),load:async o=>{for(const p of Object.keys(st))if(!(p in o)){await put(p,undefined);delete st[p]}for(const p in o){await put(p,o[p]);st[p]=cl(o[p])}}}})();
+  return{start:async()=>{idb=await open();await new Promise((y,n)=>{const c=idb.transaction('kv').objectStore('kv').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return y();try{const v=JSON.parse(x.value),b=/^sync\/(cards|progress)$/.exec(x.key);if(b)base[b[1]]=v;else if(!x.key.startsWith('sync/'))st[x.key]=v}catch{}x.continue()};c.onerror=()=>n(c.error)});await rejoin();navigator.storage?.persist?.().catch(()=>{});return{doc,collection}},copy:()=>({ok:copied==='ok',back}),dump:()=>cl(st),load:async o=>{for(const p of Object.keys(st))if(!(p in o)){await put(p,undefined);delete st[p]}for(const p in o){st[p]=cl(o[p]);await put(p,o[p])}kick()},onchange:f=>kick=f,raw:()=>st,base:()=>base,setBase:(f,v)=>{base[f]=v;return put('sync/'+f,v,true)},apply:async o=>{const w=[];for(const p in o){if(o[p]===undefined)delete st[p];else st[p]=cl(o[p]);w.push(put(p,o[p]))}await Promise.all(w);if(w.length)fire()}}})();
+/* ---------- online saving: a private GitHub repository keeps the cards, because an embedded page is erased when the app closes ---------- */
+const isO=x=>x&&typeof x==='object'&&!Array.isArray(x);
+const same=(a,b)=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;const k=Object.keys(a),l=Object.keys(b);return k.length===l.length&&k.every(x=>x in b&&same(a[x],b[x]))};
+/* b = what was last saved online, l = here, r = online now. Only what changed on both sides needs a choice. */
+function merge3(b,l,r,at=''){if(same(l,b))return r;if(same(r,b)||same(l,r))return l;
+  if(isO(l)&&isO(r)){const o={};for(const k of new Set([...Object.keys(l),...Object.keys(r)])){const v=merge3(isO(b)?b[k]:undefined,l[k],r[k],at+'/'+k);if(v!==undefined)o[k]=v}return o}
+  if(l===undefined)return r;if(r===undefined)return l;
+  if(at.startsWith('/prog/')&&Array.isArray(l)&&Array.isArray(r))return(r[6]||0)>(l[6]||0)?r:l;
+  if(at.startsWith('/meta/stats/d/')&&typeof l==='number')return typeof b==='number'?Math.max(0,l+r-b):Math.max(l,r);
+  return l}
+const cloud=(()=>{const KEY='flashcards-online',API='https://api.github.com/repos/',FILE={cards:/^(decks|cards)\//,progress:/^(prog|meta)\//},sha={};
+  let conf=null,run=null,again=false,timer=0,first=0,st={state:'off'};
+  const readConf=t=>{const m=/^#?online=([\w.-]+\/[\w.-]+):(\w+)$/.exec(t||'');return m&&{repo:m[1],key:m[2]}};
+  const show=(state,msg='')=>{st={state,msg,at:state==='ok'?new Date():st.at};drawOnline()};
+  const err=(m,x={})=>Object.assign(Error(m),{plain:true},x);
+  async function api(path,o={}){const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);let r;
+    try{r=await fetch(API+conf.repo+path,{...o,cache:'no-store',signal:c.signal,headers:{Accept:'application/vnd.github+json',Authorization:'Bearer '+conf.key,...o.headers}})}catch{throw err('GitHub can’t be reached right now.')}finally{clearTimeout(t)}
+    if(r.status===401)throw err('GitHub did not accept the key. It may have expired.',{fatal:true});
+    return r}
+  const zip=async d=>{const u=await pipe(new TextEncoder().encode(JSON.stringify({flashcards:1,data:d})),new CompressionStream('gzip'));let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return btoa(s)};
+  const unzip=async u=>{const o=JSON.parse(new TextDecoder().decode(await pipe(u,new DecompressionStream('gzip'))));if(o?.flashcards!==1||!isO(o.data))throw err('The saved file could not be read, so nothing was changed online.',{fatal:true});return o.data};
+  async function check(){const r=await api('');if(r.status===404)throw err('The repository was not found, or the key can’t open it.',{fatal:true});if(!r.ok)throw err('GitHub answered with an error ('+r.status+').');
+    if(!(await r.json()).private)throw err('That repository is public. Make it private first.',{fatal:true})}
+  async function get(f){const r=await api('/contents/'+f+'.gz');if(r.status===404){await check();sha[f]=null;return{}}if(!r.ok)throw err('GitHub answered with an error ('+r.status+').');
+    const j=await r.json();let u;if(j.content)u=Uint8Array.from(atob(j.content.replace(/\s/g,'')),c=>c.charCodeAt(0));else{const b=await api('/git/blobs/'+j.sha,{headers:{Accept:'application/vnd.github.raw+json'}});if(!b.ok)throw err('GitHub answered with an error ('+b.status+').');u=new Uint8Array(await b.arrayBuffer())}
+    let d;try{d=await unzip(u)}catch(e){throw e.plain?e:err('The saved file could not be read, so nothing was changed online.',{fatal:true})}sha[f]=j.sha;return d}
+  const part=f=>{const o={},s=store0.raw();for(const p in s)if(FILE[f].test(p))o[p]=s[p];return JSON.parse(JSON.stringify(o))};
+  /* paths such as "prog/x" are split so that merge3 sees them as folders */
+  const merged=(b,l,r)=>{const o={};for(const p of new Set([...Object.keys(l),...Object.keys(r)])){const v=merge3(b[p],l[p],r[p],'/'+p);if(v!==undefined)o[p]=v}return o};
+  async function pull(f){const r=await get(f),l=part(f),m=merged(store0.base()[f],l,r),ch={};for(const p of new Set([...Object.keys(l),...Object.keys(m)]))if(!same(l[p],m[p]))ch[p]=m[p];await store0.apply(ch);await store0.setBase(f,r)}
+  async function one(f,fresh){let need=fresh||!(f in sha);
+    for(let i=0;i<5;i++){if(need){await pull(f);need=false}
+      const d=part(f);if(same(d,store0.base()[f]))return;
+      const content=await zip(d),body=JSON.stringify({message:'Save '+f,content,...(sha[f]?{sha:sha[f]}:{})});
+      const r=await api('/contents/'+f+'.gz',{method:'PUT',body,keepalive:document.hidden&&body.length<6e4});
+      if(r.status===409||r.status===422){need=true;continue}
+      if(r.status===403||r.status===404)throw err('The key can’t write to the repository. Give it Contents: Read and write.',{fatal:true});
+      if(!r.ok)throw err('GitHub answered with an error ('+r.status+').');
+      sha[f]=(await r.json()).content.sha;await store0.setBase(f,d);return}
+    throw err('Another device is saving at the same time.')}
+  function sync(fresh){if(!conf)return Promise.resolve(false);if(run){again=again||fresh||true;return run}
+    clearTimeout(timer);timer=0;first=0;show('busy');
+    return run=(async()=>{try{for(const f of['cards','progress'])await one(f,fresh);show('ok');return true}
+      catch(e){if(!e.plain)console.error(e);show('bad',e.plain?e.message:'Something went wrong while saving.');clearTimeout(timer);timer=setTimeout(()=>sync(),e.fatal?300000:20000);return false}
+      finally{run=null;if(again&&st.state==='ok'){again=false;soon()}}})()}
+  const soon=()=>{if(!conf)return;const n=Date.now();first=first||n;clearTimeout(timer);timer=setTimeout(()=>sync(),Math.max(0,Math.min(8000,first+45000-n)))};
+  store0.onchange(soon);
+  const keepConf=()=>{try{conf?localStorage.setItem(KEY,JSON.stringify(conf)):localStorage.removeItem(KEY)}catch{}};
+  const h=readConf(location.hash);if(h){conf=h;keepConf();history.replaceState(null,'',location.pathname+location.search+'#today')}else try{conf=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}
+  return{on:()=>!!conf,status:()=>st,repo:()=>conf?.repo,sync,link:()=>conf&&location.href.split(/[?#]/)[0]+'#online='+conf.repo+':'+conf.key,
+    connect:async(repo,key)=>{const old=conf;conf={repo,key};for(const f in sha)delete sha[f];try{await check()}catch(e){conf=old;throw e}if(old?.repo!==repo)for(const f in FILE)await store0.setBase(f,{});keepConf();return sync(true)},
+    off:async()=>{conf=null;clearTimeout(timer);keepConf();for(const f in FILE)await store0.setBase(f,{});for(const f in sha)delete sha[f];show('off')}}})();
+function drawOnline(){const s=cloud.status(),on=cloud.on(),w=$('onst');if(!w)return;
+  w.textContent=!on?'Off. Your cards are only on this device.':s.state==='busy'?'Saving…':s.state==='bad'?'Not saved online yet. '+s.msg+' Your answers are kept here, and it will try again.':s.at?`Saved online at ${s.at.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})}, in ${cloud.repo()}.`:'Connecting…';
+  $('onform').hidden=on;$('onrow').hidden=!on;
+  const b=$('cloudbad');b.hidden=!(on&&s.state==='bad'&&ready);b.textContent='Not saved online yet. '+(s.msg||'')+' Keep this page open until it is saved.'}
+
 /* ---------- days ---------- */
 const dayOf=(t=Date.now())=>{const d=new Date(t-4*36e5);return Math.floor((d.getTime()-d.getTimezoneOffset()*6e4)/864e5)};
 const today=()=>dayOf(),stat=(d=today())=>S.days[d]||{n:0,r:0,a:0};
@@ -135,7 +196,7 @@ async function flush(){
     if(flush.bad){flush.bad=0;say('Saved.')}
   }catch(e){flush.bad=(flush.bad||0)+1;say(e?.code==='quota_exceeded'?'Storage is full. Delete a deck you no longer need.':'Not saved yet. Trying again, and keeping your answers in this browser.',true);saving=false;stash();return later(Math.min(30000,2000*flush.bad))}
   saving=false;stash();if(dirty.size||statDirty)later()}
-addEventListener('pagehide',()=>flush());addEventListener('visibilitychange',()=>{if(document.hidden)flush();else if(ready&&!sess)draw()});
+addEventListener('pagehide',()=>flush());addEventListener('visibilitychange',()=>{if(document.hidden)flush().then(()=>cloud.sync());else if(ready){if(!sess)draw();cloud.sync(!sess)}});
 
 /* ---------- cards ---------- */
 const active=()=>[...S.decks.values()].filter(d=>d.active!==false);
@@ -182,7 +243,7 @@ $('today').addEventListener('click',e=>{const b=e.target.closest('button');if(b?
 
 /* ---------- study ---------- */
 function start(q,practice=false){if(!q.length)return;say('');sess={q,done:0,total:q.length,flip:false,practice,undo:null,wrong:0};document.querySelectorAll('.view').forEach(v=>v.hidden=true);$('study').hidden=false;scrollTo(0,0);card()}
-function stop(){sess=null;speechSynthesis?.cancel?.();$('study').hidden=true;flush();route()}
+function stop(){sess=null;speechSynthesis?.cancel?.();$('study').hidden=true;flush().then(()=>cloud.sync());route()}
 document.querySelector('nav').addEventListener('click',e=>{if(sess&&e.target.closest('a'))stop()});
 const wordHtml=w=>`<div class="w ${[...w].length>7?'long':''}" lang="ja">${esc(w)}</div>`;
 function card(){
@@ -261,13 +322,13 @@ function resetToday(){const s=stat(),c=s.n+s.r;
 
 /* ---------- catch up: words learned before, back in today's review ---------- */
 function catchUp(){const ds=[...S.decks.values()];if(!ds.length)return;let n=30;
-  dlg.innerHTML=`<form><h2 id="dlgt">Words you already learned</h2><label class="f">Deck<select id="cd">${ds.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select></label><label class="f">How many, from the start of the deck<input id="cn" type="number" min="1" max="300" inputmode="numeric" value="30"></label><p class="sub">Untick any word you haven’t learned.</p><div class="picks" id="cl"></div><div class="row"><button class="main" id="cok"></button><button type="button" id="cc">Cancel</button></div></form>`;
+  dlg.innerHTML=`<form><h2 id="dlgt">Words you already learned</h2><label class="f">Deck<select id="cd">${ds.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select></label><label class="f">When did you learn them?<select id="cw">${[...Array(7)].map((_,i)=>`<option value="${i}" ${i===1?'selected':''}>${(i===0?'Today, ':i===1?'Yesterday, ':'')+new Date((today()-i)*864e5+432e5).toLocaleDateString('en',{weekday:'long',day:'numeric',month:'long',timeZone:'UTC'})}</option>`).join('')}</select></label><label class="f">How many, starting from the first word you haven’t marked<input id="cn" type="number" min="1" max="300" inputmode="numeric" value="30"></label><p class="sub">Untick any word you haven’t learned.</p><div class="picks" id="cl"></div><div class="row"><button class="main" id="cok"></button><button type="button" id="cc">Cancel</button></div></form>`;
   let L=[];const tell=()=>{const m=$('cl').querySelectorAll('input:checked:not(:disabled)').length;$('cok').textContent=m?`Bring back ${m} ${m===1?'word':'words'}`:'No words chosen';$('cok').disabled=!m};
-  const list=()=>{n=Math.min(300,Math.max(0,Math.round(+$('cn').value)||0));L=[...each(d=>d.id===$('cd').value)].slice(0,n);$('cl').innerHTML=L.map((k,i)=>`<label class="c"><input type="checkbox" data-i="${i}" checked ${k.p?'disabled':''}><span><span lang="ja" class="jw">${esc(k.c[0])}</span> <span class="sub">${esc(k.c[2])}${k.p?' (already in your reviews)':''}</span></span></label>`).join('');tell()};
+  const list=()=>{n=Math.min(300,Math.max(0,Math.round(+$('cn').value)||0));L=[...each(d=>d.id===$('cd').value)].filter(k=>!k.p).slice(0,n);$('cl').innerHTML=L.map((k,i)=>`<label class="c"><input type="checkbox" data-i="${i}" checked ${k.p?'disabled':''}><span><span lang="ja" class="jw">${esc(k.c[0])}</span> <span class="sub">${esc(k.c[2])}${k.p?' (already in your reviews)':''}</span></span></label>`).join('');tell()};
   $('cd').value=(ds.filter(on).pop()||ds[0]).id;$('cd').onchange=$('cn').oninput=list;$('cl').onchange=tell;$('cc').onclick=()=>dlg.close();list();
   dlg.querySelector('form').onsubmit=async e=>{e.preventDefault();const t=today(),P=[...$('cl').querySelectorAll('input:checked:not(:disabled)')].map(x=>L[+x.dataset.i]);if(!P.length)return;
-    for(const k of P)put(k,[t,1,2.5,1,0,t-1],[t,1,2.5,1,0,t-1]);const y=stat(t-1);S.days[t-1]={...y,n:Math.max(y.n,P.length)};const day={[t-1]:S.days[t-1]};
-    dlg.close();location.hash='today';draw();say(`${P.length} ${P.length===1?'word is':'words are'} back, ready in today’s review.`);
+    const w=t-$('cw').value,c=()=>[w+1,1,2.5,1,0,w];for(const k of P)put(k,c(),w<t?c():null);const y=stat(w);S.days[w]={...y,n:[...each()].filter(k=>k.p?.[5]===w).length};if(S.days[w].n<y.n)S.days[w].n=y.n;const day={[w]:S.days[w]};
+    dlg.close();location.hash='today';draw();say(`${P.length} ${P.length===1?'word is':'words are'} back. ${w<t?'They are ready in today’s review.':'They come back for review tomorrow.'}`);
     try{if(statsExists)await db.doc('meta/stats').update({d:day});else{await db.doc('meta/stats').set({d:{...S.days}});statsExists=true}await flush()}catch{later()}};
   dlg.returnValue='';dlg.showModal()}
 $('catch2').onclick=catchUp;
@@ -338,8 +399,17 @@ $('one').onsubmit=async e=>{e.preventDefault();if(!db||!ready){say('Your storage
     e.target.reset();$('oneok').textContent=`${c[0]} added.`;$('ow').focus()}catch{say('That word could not be saved. Try again.')}};
 
 /* ---------- options ---------- */
-function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;$('copyst').textContent=store0.copy().ok?'Second copy on this device: saved.':'Second copy on this device: not available here, so copy a backup before you close the app.';$('catch2').disabled=!S.decks.size;if(ready)pack();drawVoice()}
+function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;$('copyst').textContent=store0.copy().ok?'Second copy on this device: saved.':'Second copy on this device: not available here, so copy a backup before you close the app.';drawOnline();$('catch2').disabled=!S.decks.size;if(ready)pack();drawVoice()}
 let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});pack();say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
+
+/* ---------- online saving, buttons ---------- */
+$('onform').onsubmit=async e=>{e.preventDefault();const b=$('onok'),repo=$('onrepo').value.trim().replace(/^https?:\/\/github\.com\//i,'').replace(/(\.git)?\/*$/,''),key=$('onkey').value.trim();
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^\w+$/.test(key)){say('Check the repository name and the key.');return}
+  if(!ready){say('Your cards are still opening. Try again in a moment.');return}
+  b.disabled=true;b.textContent='Connecting…';try{await flush();const ok=await cloud.connect(repo,key);$('onkey').value='';say(ok?'Connected. Your cards are saved online. Now copy your Notion link.':cloud.status().msg,!ok)}catch(x){say(x.plain?x.message:'That did not work. Try again.',true)}b.disabled=false;b.textContent='Connect';drawOnline()};
+$('onlink').onclick=async()=>{const l=cloud.link();let ok=false;const i=document.createElement('input');i.value=l;i.readOnly=true;document.body.append(i);i.select();i.setSelectionRange(0,l.length);try{ok=document.execCommand('copy')}catch{}i.remove();if(!ok)try{await navigator.clipboard.writeText(l);ok=true}catch{}say(ok?'Link copied. Paste it as an embed in Notion.':'The link could not be copied here. Open this page in Safari or Chrome and try there.',!ok)};
+$('onnow').onclick=async()=>{await flush();say(await cloud.sync(true)?'Saved online.':cloud.status().msg)};
+$('onoff').onclick=async()=>{await cloud.off();say('Disconnected. What is saved online stays there.')};
 
 /* ---------- backup ---------- */
 const pipe=async(b,T)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(T)).arrayBuffer());
@@ -349,7 +419,7 @@ const pack=()=>{bk='';packed().then(x=>bk=x).catch(()=>{})};
 $('bcopy').onclick=async()=>{if(!bk)bk=await packed();copyBk()};
 async function unpack(t){let o;t=t.trim();try{const m=t.match(/FLASH1:([A-Za-z0-9+/=\s]+)/);if(m)t=new TextDecoder().decode(await pipe(Uint8Array.from(atob(m[1].replace(/\s/g,'')),c=>c.charCodeAt(0)),new DecompressionStream('gzip')));o=JSON.parse(t)}catch{}const d=o?.flashcards===1&&o.data;if(!d||Object.entries(d).some(([k,v])=>!/^(decks|cards|prog|meta)\/[\w-]+$/.test(k)||!v||typeof v!=='object')){say('That isn’t a flashcard backup.');return}
   const n=Object.values(d).reduce((a,x)=>a+(Array.isArray(x.c)?x.c.length:0),0);dlg.innerHTML=`<form method="dialog"><h2 id="dlgt">Restore this backup?</h2><p>It has ${n} cards, saved ${esc(String(o.saved||'').slice(0,10))}. It replaces everything here now.</p><div class="row"><button class="main" value="y">Restore</button><button value="n">Cancel</button></div></form>`;
-  dlg.onclose=async()=>{dlg.onclose=null;if(dlg.returnValue!=='y')return;try{localStorage.removeItem(LS);dirty.clear();await store0.load(d);location.hash='today';location.reload()}catch{say('The backup could not be restored. Try again.')}};dlg.returnValue='';dlg.showModal()}
+  dlg.onclose=async()=>{dlg.onclose=null;if(dlg.returnValue!=='y')return;try{localStorage.removeItem(LS);dirty.clear();await store0.load(d);if(cloud.on()){say('Saving the backup online…',true);await cloud.sync()}location.hash='today';location.reload()}catch{say('The backup could not be restored. Try again.')}};dlg.returnValue='';dlg.showModal()}
 $('bfile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f)unpack(await f.text())};
 $('brest').onclick=()=>unpack($('bpaste').value.trim());
 
@@ -367,6 +437,7 @@ async function boot(){
   route();const slow=setTimeout(()=>{if(!ready)say('Your cards are taking a while to open. Still trying.',true)},10000);
   db=await store0.start().catch(e=>{console.error(e);return null});
   if(!db){clearTimeout(slow);$('today').innerHTML='<div class="box"><h2>Your cards can’t open here</h2><p style="margin-top:10px">This browser is blocking storage for embedded pages. Try the Notion app or another browser.</p></div>';return}
+  if(cloud.on()&&!await cloud.sync(true)&&!Object.keys(store0.raw()).some(p=>p.startsWith('decks/'))){clearTimeout(slow);say('');$('today').innerHTML=`<div class="box grid" style="justify-items:start"><h2>Your cards are safe online, but can’t open yet</h2><p>${esc(cloud.status().msg)} Check your connection and try again.</p><button class="main" id="retry">Try again</button></div>`;$('retry').onclick=()=>location.reload();return}
   const parts=['decks','cards','prog','stats','options'],fail=e=>{clearTimeout(slow);say(ready?'The connection to your cards was lost. Reload the page to go on.':'Your cards could not be opened. Reload the page to try again.',true)};
   const arrive=(n,meta)=>{if(meta.fromCache)return;got[n]=1;if(!ready&&parts.every(p=>got[p])){ready=true;clearTimeout(slow);say('');restore();route();if(store0.copy().back)say('Your cards and progress were brought back from the second copy.')}else if(ready&&!sess&&!dlg.open&&view()!=='add')draw()};
   const plain=x=>JSON.parse(JSON.stringify(x));
