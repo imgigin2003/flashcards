@@ -87,10 +87,9 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 <section class="box"><h2>Every day</h2><label class="f">New cards per day<input id="perday" type="number" min="0" max="100" inputmode="numeric"></label><label class="f">Order of new cards<select id="order"><option value="seq">Same order as the deck</option><option value="mix">Mixed</option></select></label><label class="f">Question side<select id="dir"><option value="je">Show Japanese, remember the meaning</option><option value="ej">Show the meaning, remember the Japanese</option></select></label><p class="sub">A new day starts at 4 in the morning, so late nights still count as today.</p></section>
 <section class="box"><h2>Sound</h2><p>Cards stay silent. Press Play sound on a card to hear the word.</p><p class="sub" id="voice"></p><button id="tryv">Try the voice</button></section>
 <section class="box" style="grid-column:1/-1"><h2>Catch up</h2><p>Lost your place, or already know the start of a deck? Mark those words with the day you learned them, and they come back for review on the right day.</p><button id="catch2">Choose the words</button></section>
-<section class="box" style="grid-column:1/-1"><h2>Online saving</h2><p>Keeps your cards and progress in your own private GitHub repository, so they are still here after the app closes, on every device.</p><p class="sub" id="onst" role="status"></p>
-<form id="onform" class="grid" style="width:100%;gap:11px"><label class="f">Repository, like name/flashcards-data<input id="onrepo" required autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off"></label><label class="f">Access key<input id="onkey" type="password" required autocomplete="off"></label><div class="row"><button class="main" id="onok">Connect</button></div></form>
-<div id="onrow" class="grid" style="width:100%;gap:11px" hidden><p class="sub">Put this link in your Notion block instead of the old one. It holds your key, so keep that Notion page private.</p><div class="row"><button class="main" id="onlink">Copy my Notion link</button><button id="onnow">Save now</button><button class="link" id="onoff">Disconnect this device</button></div></div></section>
-<section class="box" style="grid-column:1/-1"><h2>Backup</h2><p class="sub">Copy a backup now and then and paste it into your Flashcard backups page. It can also move your cards to another device.</p><p class="sub" id="copyst" role="status"></p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></section>
+<section class="box" style="grid-column:1/-1"><h2>Online saving</h2><p>Your cards and progress are saved by themselves while you study.</p><p class="sub" id="onst" role="status"></p>
+<div id="onrow" class="grid" style="width:100%;gap:11px" hidden><div class="row"><button id="onnow">Save now</button><button class="link" id="onoff">Sign out</button></div></div></section>
+<section class="box" style="grid-column:1/-1"><details style="width:100%"><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center">Backup, only if something goes wrong</summary><div class="grid" style="gap:14px;justify-items:start"><p class="sub">Copy a backup now and then and paste it into your Flashcard backups page. It can also move your cards to another device.</p><p class="sub" id="copyst" role="status"></p><div class="row"><button class="main" id="bcopy">Copy backup</button><label class="file">Restore from file<input type="file" id="bfile" accept=".json,.txt" hidden></label></div><label class="f">Or paste a backup here<textarea id="bpaste" rows="2"></textarea></label><button id="brest">Restore pasted backup</button></div></details></section>
 </div></main>
 </div>
 
@@ -167,15 +166,18 @@ const cloud=(()=>{const KEY='flashcards-online',API='https://api.github.com/repo
       finally{run=null;if(again&&st.state==='ok'){again=false;soon()}}})()}
   const soon=()=>{if(!conf)return;const n=Date.now();first=first||n;clearTimeout(timer);timer=setTimeout(()=>sync(),Math.max(0,Math.min(8000,first+45000-n)))};
   store0.onchange(soon);
-  const keepConf=()=>{try{conf?localStorage.setItem(KEY,JSON.stringify(conf)):localStorage.removeItem(KEY)}catch{}};
-  const raw=location.hash,came=/online/i.test(raw)?'B: the link arrived in a form this page can’t read ('+raw.replace(/github_pat_\w+/g,m=>'key of '+m.length+' characters').replace(/[A-Za-z0-9_]{12,}/g,m=>'['+m.length+' characters]').slice(0,140)+')':raw.length>1?'C: the link arrived with a different ending':'A: the link arrived without its ending';
-  const h=readConf(raw);if(h){conf=h;keepConf();history.replaceState(null,'',location.pathname+location.search+'#today')}else try{conf=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}
-  return{came,on:()=>!!conf,isLink:()=>!!readConf(location.hash),status:()=>st,repo:()=>conf?.repo,sync,link:()=>conf&&location.href.split(/[?#]/)[0]+'#online='+conf.repo+':'+conf.key,
+  /* iPads erase an embedded page's storage when the app closes, but may keep a partitioned cookie (iPadOS 26.2 and later). It is set again at every visit, so it does not run out. */
+  const jar=v=>{try{document.cookie=KEY+'='+(v?encodeURIComponent(v):'')+'; Path='+location.pathname.replace(/[^/]*$/,'')+'; Max-Age='+(v?34560000:0)+'; Secure; SameSite=None; Partitioned'}catch{}};
+  const fromJar=()=>{try{const m=document.cookie.match(new RegExp('(?:^|; )'+KEY+'=([^;]+)'));return m&&readConf('online='+decodeURIComponent(m[1]))}catch{return null}};
+  const keepConf=()=>{try{conf?localStorage.setItem(KEY,JSON.stringify(conf)):localStorage.removeItem(KEY)}catch{}jar(conf&&conf.repo+':'+conf.key)};
+  const raw=location.hash;
+  const h=readConf(raw);if(h){conf=h;keepConf();history.replaceState(null,'',location.pathname+location.search+'#today')}else{try{conf=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}conf=conf||fromJar();if(conf)keepConf()}
+  return{on:()=>!!conf,isLink:()=>!!readConf(location.hash),status:()=>st,repo:()=>conf?.repo,sync,
     connect:async(repo,key)=>{const old=conf;conf={repo,key};for(const f in sha)delete sha[f];try{await check()}catch(e){conf=old;throw e}if(old?.repo!==repo)for(const f in FILE)await store0.setBase(f,{});keepConf();return sync(true)},
     off:async()=>{conf=null;clearTimeout(timer);keepConf();for(const f in FILE)await store0.setBase(f,{});for(const f in sha)delete sha[f];show('off')}}})();
 function drawOnline(){const s=cloud.status(),on=cloud.on(),w=$('onst');if(!w)return;
-  w.textContent=!on?'Off. Your cards are only on this device.'+(window.top!==window?' Code '+cloud.came+'. Page version 3.':' Page version 3.'):s.state==='busy'?'Saving…':s.state==='bad'?'Not saved online yet. '+s.msg+' Your answers are kept here, and it will try again.':s.at?`Saved online at ${s.at.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})}, in ${cloud.repo()}.`:'Connecting…';
-  $('onform').hidden=on;$('onrow').hidden=!on;
+  w.textContent=!on?'Off. Your cards are only on this device.':s.state==='busy'?'Saving…':s.state==='bad'?'Not saved online yet. '+s.msg+' Your answers are kept here, and it will try again.':s.at?`Saved online at ${s.at.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})}, in ${cloud.repo()}.`:'Connecting…';
+  $('onrow').hidden=!on;
   const b=$('cloudbad');b.hidden=!(on&&s.state==='bad'&&ready);b.textContent='Not saved online yet. '+(s.msg||'')+' Keep this page open until it is saved.'}
 
 /* ---------- days ---------- */
@@ -222,8 +224,9 @@ function plan(){const t=today(),due=[],fresh=[];for(const k of each(on))k.p?k.p[
 const lastRead=()=>[...each()].filter(k=>k.p).sort((a,b)=>(b.p[5]-a.p[5])||(b.p[6]-a.p[6])).slice(0,30);
 
 /* ---------- today ---------- */
+let locked=false;
 function drawToday(){
-  const el=$('today');if(!ready){el.innerHTML='<div class="box"><p>Opening your cards…</p></div>';return}
+  const el=$('today');if(!ready){if(locked)return;el.innerHTML='<div class="box"><p>Opening your cards…</p></div>';return}
   if(!S.decks.size){el.innerHTML=`<div class="box grid" style="justify-items:start;padding:34px"><h2>Add your first deck</h2><p style="max-width:38em">Bring in a deck from Anki or a spreadsheet, or start with a ready JLPT list. Then you get ${esc(S.opt.perDay)} new cards a day, and the ones you have read come back just before you forget them.</p><div class="row"><button class="main" data-go="add">Choose a deck</button></div></div>`;return}
   const{due,fresh,quota}=plan(),nw=Math.min(quota,fresh.length),s=stat(),t=today(),todo=due.length+nw,rec=lastRead().length;
   let streak=0;for(let d=(s.n+s.r)?t:t-1;S.days[d]&&S.days[d].n+S.days[d].r;d--)streak++;
@@ -404,13 +407,8 @@ function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.ord
 let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});pack();say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
 
 /* ---------- online saving, buttons ---------- */
-$('onform').onsubmit=async e=>{e.preventDefault();const b=$('onok'),repo=$('onrepo').value.trim().replace(/^https?:\/\/github\.com\//i,'').replace(/(\.git)?\/*$/,''),key=$('onkey').value.trim();
-  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)||!/^\w+$/.test(key)){say('Check the repository name and the key.');return}
-  if(!ready){say('Your cards are still opening. Try again in a moment.');return}
-  b.disabled=true;b.textContent='Connecting…';try{await flush();const ok=await cloud.connect(repo,key);$('onkey').value='';say(ok?'Connected. Your cards are saved online. Now copy your Notion link.':cloud.status().msg,!ok)}catch(x){say(x.plain?x.message:'That did not work. Try again.',true)}b.disabled=false;b.textContent='Connect';drawOnline()};
-$('onlink').onclick=async()=>{const l=cloud.link();let ok=false;const i=document.createElement('input');i.value=l;i.readOnly=true;document.body.append(i);i.select();i.setSelectionRange(0,l.length);try{ok=document.execCommand('copy')}catch{}i.remove();if(!ok)try{await navigator.clipboard.writeText(l);ok=true}catch{}say(ok?'Link copied. Paste it as an embed in Notion.':'The link could not be copied here. Open this page in Safari or Chrome and try there.',!ok)};
 $('onnow').onclick=async()=>{await flush();say(await cloud.sync(true)?'Saved online.':cloud.status().msg)};
-$('onoff').onclick=async()=>{await cloud.off();say('Disconnected. What is saved online stays there.')};
+$('onoff').onclick=async()=>{await flush();if(!await cloud.sync()){say('Not everything is saved online yet, so you are still signed in. Try again in a moment.');return}await cloud.off();location.reload()};
 
 /* ---------- backup ---------- */
 const pipe=async(b,T)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(T)).arrayBuffer());
@@ -438,7 +436,12 @@ async function boot(){
   route();const slow=setTimeout(()=>{if(!ready)say('Your cards are taking a while to open. Still trying.',true)},10000);
   db=await store0.start().catch(e=>{console.error(e);return null});
   if(!db){clearTimeout(slow);$('today').innerHTML='<div class="box"><h2>Your cards can’t open here</h2><p style="margin-top:10px">This browser is blocking storage for embedded pages. Try the Notion app or another browser.</p></div>';return}
-  if(cloud.on()&&!await cloud.sync(true)&&!Object.keys(store0.raw()).some(p=>p.startsWith('decks/'))){clearTimeout(slow);say('');$('today').innerHTML=`<div class="box grid" style="justify-items:start"><h2>Your cards are safe online, but can’t open yet</h2><p>${esc(cloud.status().msg)} Check your connection and try again.</p><button class="main" id="retry">Try again</button></div>`;$('retry').onclick=()=>location.reload();return}
+  if(!cloud.on()){clearTimeout(slow);say('');locked=true;document.querySelector('nav').hidden=true;location.hash='today';
+    $('today').innerHTML='<div class="box"><form id="lockf" class="grid" style="justify-items:start;max-width:420px"><h2>Open your cards</h2><label class="f" style="width:100%">Passcode<input id="lockc" type="password" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></label><p class="sub" id="lockm" role="status"></p><button class="main" id="lockb">Open</button></form></div>';
+    await new Promise(y=>{$('lockf').onsubmit=async e=>{e.preventDefault();const b=$('lockb'),k=/github_pat_\w+/.exec($('lockc').value);if(!k){$('lockm').textContent='That isn’t the passcode. Copy all of it, starting with github_pat_.';return}
+      b.disabled=true;$('lockm').textContent='Opening…';try{await cloud.connect('imgigin2003/flashcard-data',k[0]);return y()}catch(x){$('lockm').textContent=x.plain?x.message:'That did not work. Try again.'}b.disabled=false}});
+    locked=false;document.querySelector('nav').hidden=false;drawToday()}
+  if(cloud.on()&&!await cloud.sync(true)&&!Object.keys(store0.raw()).some(p=>p.startsWith('decks/'))){clearTimeout(slow);say('');$('today').innerHTML=`<div class="box grid" style="justify-items:start"><h2>Your cards are safe online, but can’t open yet</h2><p>${esc(cloud.status().msg)} Check your connection and try again.</p><div class="row"><button class="main" id="retry">Try again</button><button class="link" id="forget">Enter the passcode again</button></div></div>`;$('forget').onclick=async()=>{await cloud.off();location.reload()};$('retry').onclick=()=>location.reload();return}
   const parts=['decks','cards','prog','stats','options'],fail=e=>{clearTimeout(slow);say(ready?'The connection to your cards was lost. Reload the page to go on.':'Your cards could not be opened. Reload the page to try again.',true)};
   const arrive=(n,meta)=>{if(meta.fromCache)return;got[n]=1;if(!ready&&parts.every(p=>got[p])){ready=true;clearTimeout(slow);say('');restore();route();if(store0.copy().back)say('Your cards and progress were brought back from the second copy.')}else if(ready&&!sess&&!dlg.open&&view()!=='add')draw()};
   const plain=x=>JSON.parse(JSON.stringify(x));
