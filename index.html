@@ -77,7 +77,7 @@ nav a[aria-current]{background:var(--soft);border-color:var(--taupe)}
 <label class="c"><input type="checkbox" id="dedup" checked>Skip words I already have</label>
 <div class="row"><button class="main" id="doimport">Import</button><button id="cancel">Cancel</button><span class="sub" id="prog" role="status"></span></div></section>
 <div class="grid two">
-<section class="box" id="dropzone"><h2>Import your deck</h2><p>Choose an Anki file (.apkg) or a spreadsheet saved as .csv, .tsv or .txt. You can also drop it here.</p><label class="file main"><input type="file" id="file" accept=".apkg,.colpkg,.csv,.tsv,.txt">Choose a file</label><p class="sub">Words, readings, meanings and example sentences come in. Sound files and your old Anki schedule do not.</p></section>
+<section class="box" id="dropzone"><h2>Import your deck</h2><p>Choose an Anki file (.apkg) or a spreadsheet saved as .csv, .tsv or .txt. You can also drop it here.</p><label class="file main"><input type="file" id="file">Choose a file</label><p class="sub">Words, readings, meanings and example sentences come in. Sound files and your old Anki schedule do not.</p></section>
 <section class="box"><h2>Starter decks</h2><p>JLPT word lists with readings and meanings, ready to add.</p><div class="row" id="starters"><button data-s="n5" data-n="JLPT N5">Add N5, 718 words</button><button data-s="n4" data-n="JLPT N4">Add N4, 668 words</button></div><p class="sub">From the open Anki JLPT decks by Jamie Sinclair, MIT licence.</p></section>
 <section class="box"><h2>Paste a list</h2><label class="f">One card per line: word, reading, meaning<textarea id="paste" rows="5" placeholder="約束, やくそく, promise"></textarea></label><button id="dopaste">Check the list</button></section>
 <section class="box"><h2>Add one word</h2><form id="one" class="grid" style="width:100%;gap:11px"><label class="f">Word<input id="ow" required lang="ja"></label><label class="f">Reading<input id="or" lang="ja"></label><label class="f">Meaning<input id="om" required></label><label class="f">Example sentence<input id="oe" lang="ja"></label><div class="row"><button>Add to My words</button><span class="sub" id="oneok" role="status"></span></div></form></section>
@@ -268,7 +268,10 @@ function guess(head,rows){
   if(g.r<0)g.r=pick(x=>x.jp>.8&&x.k<.15&&x.len<12,(a,b)=>a.i-b.i);if(g.m<0)g.m=pick(x=>x.en>.5,(a,b)=>a.i-b.i);if(g.m<0)g.m=pick(x=>x.i!==g.w,(a,b)=>a.i-b.i);
   if(g.e<0)g.e=pick(x=>x.jp>.6&&x.len>8,(a,b)=>b.len-a.len);return g}
 async function readFile(f){if(!f)return;say(`Reading ${f.name}…`,true);
-  try{let d;if(/\.(apkg|colpkg)$/i.test(f.name))d=await apkg(await f.arrayBuffer());else d=fromRows(csv(await f.text()));open(d,f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' '));say('')}
+  try{const h=new Uint8Array(await f.slice(0,512).arrayBuffer()),zip=h[0]===80&&h[1]===75;let d;
+    if(/\.xls[xm]?$/i.test(f.name))throw new Error('Save the spreadsheet as .csv first, then choose that file.');
+    if(!zip&&(!f.size||h.includes(0)||String.fromCharCode(...h.slice(0,4))==='%PDF'))throw new Error('Choose an Anki deck (.apkg) or a .csv, .tsv or .txt file.');
+    if(zip)d=await apkg(await f.arrayBuffer());else d=fromRows(csv(await f.text()));open(d,f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' '));say('')}
   catch(e){console.error(e);say(e?.message&&!/undefined|null|not a/.test(e.message)?e.message:'That file could not be read. In Anki, export the deck again as .apkg and try once more.',true)}}
 function fromRows(R){if(!R.length)throw new Error('There are no cards in that list.');const h=R[0].map(x=>x.trim()),is=h.filter(x=>x&&!J.test(x)&&x.length<30&&(NAME.w.test(x)||NAME.r.test(x)||NAME.m.test(x)||NAME.e.test(x))).length>1;return{head:is?h:null,rows:is?R.slice(1):R,skip:0}}
 const PART={w:'Word',r:'Reading',m:'Meaning',e:'Example sentence',x:'Example meaning'};
@@ -289,7 +292,7 @@ async function bring(name,list,dedup,out){if(!db||!ready){say('Your storage is n
   await store(name||'My deck',list,n=>out.textContent=`${n} of ${list.length} saved`);out.textContent='';say(`${list.length} cards added to ${name}.${before-list.length?` ${before-list.length} were repeated or incomplete, so they were skipped.`:''}`);location.hash='today';draw();return true}
 $('doimport').onclick=async e=>{const b=e.target;if(imp.g.w<0||imp.g.m<0){say('Choose a column for Word and one for Meaning.');return}b.disabled=true;$('prog').textContent='Preparing…';await new Promise(r=>setTimeout(r,30));
   try{if(await bring($('dname').value.trim(),imp.rows.map(make),$('dedup').checked,$('prog'))){imp=null;$('map').hidden=true;$('paste').value=''}}catch(x){console.error(x);say(x?.code==='quota_exceeded'?'Storage is full. Delete a deck you no longer need.':'The import stopped before it finished. Try again.',true)}b.disabled=false;$('prog').textContent=''};
-$('file').onchange=e=>{readFile(e.target.files[0]);e.target.value=''};
+$('file').onchange=async e=>{const t=e.target;try{await readFile(t.files[0])}finally{t.value=''}};
 const dz=$('dropzone');for(const t of['dragenter','dragover'])dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('drop')});for(const t of['dragleave','drop'])dz.addEventListener(t,()=>dz.classList.remove('drop'));dz.addEventListener('drop',e=>{e.preventDefault();readFile(e.dataTransfer.files[0])});
 $('dopaste').onclick=()=>{try{open(fromRows(csv($('paste').value)),'My list')}catch(e){say(e.message)}};
 $('starters').onclick=async e=>{const b=e.target.closest('[data-s]');if(!b)return;const t=b.textContent;b.disabled=true;b.textContent='Adding…';try{const r=await fetch('https://cdn.jsdelivr.net/gh/jamsinclair/open-anki-jlpt-decks@main/src/'+b.dataset.s+'.csv');if(!r.ok)throw Error(r.status);await bring(b.dataset.n,csv(await r.text()).slice(1).map(x=>[x[0],x[1],x[2],'','']),true,{set textContent(v){if(v)b.textContent=v}})}catch(x){console.error(x);say('That deck could not be added. Try again.')}b.disabled=false;b.textContent=t};
