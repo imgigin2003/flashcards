@@ -122,7 +122,7 @@ const today=()=>dayOf(),stat=(d=today())=>S.days[d]||{n:0,r:0,a:0};
 const say=(t,keep)=>{$('note').textContent=t||'';$('note').hidden=!t;clearTimeout(say.t);if(t&&!keep)say.t=setTimeout(()=>$('note').hidden=true,6000)};
 
 /* ---------- saving: answers are queued, kept in this browser until stored ---------- */
-const dirty=new Map();let statDirty=false,saving=false,wait=0;
+const dirty=new Map(),going=new Map();let statDirty=false,saving=false,wait=0;
 const LS='flashcards-unsaved';
 const stash=()=>{try{const o={};for(const[k,v]of dirty)o[k]=[...v].map(i=>[i,S.prog.get(k)?.[i]]);dirty.size||statDirty?localStorage.setItem(LS,JSON.stringify({o,days:{[today()]:stat()}})):localStorage.removeItem(LS)}catch{}};
 function mark(id,i){if(!dirty.has(id))dirty.set(id,new Set());dirty.get(id).add(i);later()}
@@ -130,8 +130,8 @@ function later(ms=300){stash();clearTimeout(wait);wait=setTimeout(flush,ms)}
 async function flush(){
   if(!db||saving||(!dirty.size&&!statDirty))return;saving=true;
   try{
-    for(const[id,set]of[...dirty]){dirty.delete(id);const p={};for(const i of set)p[i]=S.prog.get(id)?.[i]??[];try{await db.doc('prog/'+id).update({p})}catch(e){if(S.prog.has(id)){const s=dirty.get(id)||new Set();set.forEach(x=>s.add(x));dirty.set(id,s)}throw e}}
-    if(statDirty){statDirty=false;const d={[today()]:{...stat()}};try{if(statsExists)await db.doc('meta/stats').update({d});else{await db.doc('meta/stats').set({d:{...S.days,...d}});statsExists=true}}catch(e){statDirty=true;throw e}}
+    for(const[id,set]of[...dirty]){dirty.delete(id);going.set(id,set);const p={};for(const i of set)p[i]=S.prog.get(id)?.[i]??[];try{await db.doc('prog/'+id).update({p})}catch(e){if(S.prog.has(id)){const s=dirty.get(id)||new Set();set.forEach(x=>s.add(x));dirty.set(id,s)}throw e}finally{going.delete(id)}}
+    if(statDirty){statDirty=false;going.set('stats',1);const d={[today()]:{...stat()}};try{if(statsExists)await db.doc('meta/stats').update({d});else{await db.doc('meta/stats').set({d:{...S.days,...d}});statsExists=true}}catch(e){statDirty=true;throw e}finally{going.delete('stats')}}
     if(flush.bad){flush.bad=0;say('Saved.')}
   }catch(e){flush.bad=(flush.bad||0)+1;say(e?.code==='quota_exceeded'?'Storage is full. Delete a deck you no longer need.':'Not saved yet. Trying again, and keeping your answers in this browser.',true);saving=false;stash();return later(Math.min(30000,2000*flush.bad))}
   saving=false;stash();if(dirty.size||statDirty)later()}
@@ -152,7 +152,8 @@ function next(p,g){const t=today();let[due,iv,ef,ok,la,first]=p;
   ef=g===1?Math.max(1.3,ef-.15):g===3?Math.min(3,ef+.12):ef;n=Math.min(365,Math.round(n));return[t+n,n,ef,ok+1,la,first]}
 const gap=n=>n<1?'soon':n===1?'tomorrow':n<31?n+' days':n<365?Math.round(n/30.4)+' months':'1 year';
 const whenBack=(q,g)=>q[1]<1?(g?'later today':'soon'):gap(q[0]-today());
-const put=(k,p)=>{if(!S.prog.has(k.id))S.prog.set(k.id,{});p[6]=Date.now();S.prog.get(k.id)[k.i]=p;mark(k.id,k.i)};
+/* p[7] = [day, the card as it was before that day's first answer], so today can be reset */
+const put=(k,p,base)=>{if(!S.prog.has(k.id))S.prog.set(k.id,{});const o=S.prog.get(k.id)[k.i],t=today();p[6]=Date.now();p[7]=base?[t,base]:o?.[7]?.[0]===t?o[7]:[t,o?.length?o.slice(0,7):null];S.prog.get(k.id)[k.i]=p;mark(k.id,k.i)};
 const count=(f,n=1)=>{const s={...stat()};s[f]+=n;S.days[today()]=s;statDirty=true;later()};
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 function plan(){const t=today(),due=[],fresh=[];for(const k of each(on))k.p?k.p[0]<=t&&due.push(k):fresh.push(k);if(S.opt.order==='mix')shuffle(fresh);return{due:shuffle(due),fresh,quota:Math.max(0,S.opt.perDay-stat().n)}}
@@ -168,12 +169,13 @@ function drawToday(){
   const decks=[...S.decks.values()].map(d=>{let n=0,seen=0;for(const k of each(x=>x===d)){n++;if(k.p)seen++}return{d,n,seen}});
   el.innerHTML=`<div class="grid"><div class="grid today"><section class="box"><h2>${todo?'Ready for today':s.n+s.r?'Done for today':'Nothing due today'}</h2>
 <div class="nums"><div><b>${nw}</b>new</div><div><b>${due.length}</b>to review</div><div><b>${s.n+s.r}</b>done today</div></div>
-<div class="row"><button class="main" id="go" ${todo?'':'disabled'}>${todo?'Start':'All done'}</button><button id="again" ${rec?'':'disabled'}>Review my last ${rec||''} cards</button>${!nw&&fresh.length?'<button class="link" id="extra">Read 5 more new cards</button>':''}${fresh.length&&decks.reduce((a,x)=>a+x.seen,0)<100?'<button class="link" id="catch1">I already learned some of these</button>':''}</div>
-<p class="sub">${todo?`About ${Math.max(1,Math.round((due.length*9+nw*30)/60))} minutes. Reviews come first, then new cards.`:fresh.length?'Come back tomorrow for the next new cards.':'You have read every card. Add another deck when you are ready.'}</p></section>
+<div class="row"><button class="main" id="go" ${todo?'':'disabled'}>${todo?'Start':'All done'}</button><button id="again" ${rec?'':'disabled'}>Review my last ${rec||''} cards</button>${!nw&&fresh.length?'<button class="link" id="extra">Read 5 more new cards</button>':''}${fresh.length&&decks.reduce((a,x)=>a+x.seen,0)<100?'<button class="link" id="catch1">I already learned some of these</button>':''}${s.n+s.r+s.a?'<button class="link" id="reset">Reset today’s progress</button>':''}</div>
+<p class="sub">${todo?`About ${(m=>m+(m>1?' minutes':' minute'))(Math.max(1,Math.round((due.length*9+nw*30)/60)))}. Reviews come first, then new cards.`:fresh.length?'Come back tomorrow for the next new cards.':'You have read every card. Add another deck when you are ready.'}</p></section>
 <section class="box"><div class="row" style="justify-content:space-between"><h2>This week</h2><span class="sub">${streak?streak+(streak>1?' days in a row':' day in a row'):'Start today'}</span></div><div class="bars">${wk.map(x=>`<div class="${x.on?'on':''}">${x.v||''}<i style="height:${4+x.v/mx*96}px"></i>${x.l}</div>`).join('')}</div></section></div>
 <section class="box"><h2 style="margin-bottom:6px">Decks</h2>${decks.map(({d,n,seen})=>`<div class="deck"><div><h3>${esc(d.name)}</h3><span class="sub">${seen} of ${n} read${d.active===false?', paused':''}</span></div><button data-deck="${esc(d.id)}" aria-label="Manage ${esc(d.name)}">Manage</button><div class="meter"><i style="width:${n?seen/n*100:0}%"></i></div></div>`).join('')}</section></div>`;
   $('go').onclick=()=>start([...due.map(k=>({k,m:'quiz'})),...fresh.slice(0,nw).map(k=>({k,m:'new'}))]);
   $('again').onclick=()=>start(shuffle(lastRead()).map(k=>({k,m:'quiz'})),true);
+  if($('reset'))$('reset').onclick=resetToday;
   if($('catch1'))$('catch1').onclick=catchUp;
   if($('extra'))$('extra').onclick=()=>start(fresh.slice(0,5).map(k=>({k,m:'new'})))}
 $('today').addEventListener('click',e=>{const b=e.target.closest('button');if(b?.dataset.go)location.hash=b.dataset.go;if(b?.dataset.deck)manage(b.dataset.deck)});
@@ -246,6 +248,17 @@ function manage(id){const d=S.decks.get(id);if(!d)return;
     dlg.close();const ids=[...S.cards].filter(([,c])=>c.deck===id).map(([x])=>x);S.decks.delete(id);ids.forEach(x=>{S.cards.delete(x);S.prog.delete(x);dirty.delete(x)});draw();
     try{await db.doc('decks/'+id).delete();for(const x of ids){await db.doc('cards/'+x).delete();await db.doc('prog/'+x).delete()}say(`${d.name} was deleted.`)}catch{say('The deck could not be deleted completely. Try again.')}}}
 
+/* ---------- reset today ---------- */
+function resetToday(){const s=stat(),c=s.n+s.r;
+  dlg.innerHTML=`<form><h2 id="dlgt">Reset today’s progress?</h2><p>Done today goes from ${c} back to 0. Words you answered today go back to how they were this morning, and words you saw for the first time today become new again.</p><p class="sub">Your other days and the words you learned before today stay.</p><div class="row"><button class="main">Reset today</button><button type="button" id="rc">Cancel</button></div></form>`;
+  $('rc').onclick=()=>dlg.close();
+  dlg.querySelector('form').onsubmit=e=>{e.preventDefault();const t=today();
+    for(const k of[...each()]){const p=k.p;if(!p||dayOf(p[6]||0)!==t)continue;let b;
+      if(p[7]?.[0]===t)b=p[7][1];else if(p[5]>=t)b=null;else b=p[5]===t-1?[t,1,2.5,1,0,t-1]:[t,Math.max(1,Math.round(p[1]/p[2])),p[2],Math.max(1,p[3]-1),p[4],p[5]];
+      if(b){b=b.slice(0,6);b[6]=Date.now();b[7]=[t,b.slice(0,6)]}S.prog.get(k.id)[k.i]=b||[];mark(k.id,k.i)}
+    S.days[t]={n:0,r:0,a:0};statDirty=true;dlg.close();draw();say('Today is back to the start.');flush()};
+  dlg.returnValue='';dlg.showModal()}
+
 /* ---------- catch up: words learned before, back in today's review ---------- */
 function catchUp(){const ds=[...S.decks.values()];if(!ds.length)return;let n=30;
   dlg.innerHTML=`<form><h2 id="dlgt">Words you already learned</h2><label class="f">Deck<select id="cd">${ds.map(d=>`<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('')}</select></label><label class="f">How many, from the start of the deck<input id="cn" type="number" min="1" max="300" inputmode="numeric" value="30"></label><p class="sub">Untick any word you haven’t learned.</p><div class="picks" id="cl"></div><div class="row"><button class="main" id="cok"></button><button type="button" id="cc">Cancel</button></div></form>`;
@@ -253,7 +266,7 @@ function catchUp(){const ds=[...S.decks.values()];if(!ds.length)return;let n=30;
   const list=()=>{n=Math.min(300,Math.max(0,Math.round(+$('cn').value)||0));L=[...each(d=>d.id===$('cd').value)].slice(0,n);$('cl').innerHTML=L.map((k,i)=>`<label class="c"><input type="checkbox" data-i="${i}" checked ${k.p?'disabled':''}><span><span lang="ja" class="jw">${esc(k.c[0])}</span> <span class="sub">${esc(k.c[2])}${k.p?' (already in your reviews)':''}</span></span></label>`).join('');tell()};
   $('cd').value=(ds.filter(on).pop()||ds[0]).id;$('cd').onchange=$('cn').oninput=list;$('cl').onchange=tell;$('cc').onclick=()=>dlg.close();list();
   dlg.querySelector('form').onsubmit=async e=>{e.preventDefault();const t=today(),P=[...$('cl').querySelectorAll('input:checked:not(:disabled)')].map(x=>L[+x.dataset.i]);if(!P.length)return;
-    for(const k of P)put(k,[t,1,2.5,1,0,t-1]);const y=stat(t-1);S.days[t-1]={...y,n:Math.max(y.n,P.length)};const day={[t-1]:S.days[t-1]};
+    for(const k of P)put(k,[t,1,2.5,1,0,t-1],[t,1,2.5,1,0,t-1]);const y=stat(t-1);S.days[t-1]={...y,n:Math.max(y.n,P.length)};const day={[t-1]:S.days[t-1]};
     dlg.close();location.hash='today';draw();say(`${P.length} ${P.length===1?'word is':'words are'} back, ready in today’s review.`);
     try{if(statsExists)await db.doc('meta/stats').update({d:day});else{await db.doc('meta/stats').set({d:{...S.days}});statsExists=true}await flush()}catch{later()}};
   dlg.returnValue='';dlg.showModal()}
@@ -325,14 +338,15 @@ $('one').onsubmit=async e=>{e.preventDefault();if(!db||!ready){say('Your storage
     e.target.reset();$('oneok').textContent=`${c[0]} added.`;$('ow').focus()}catch{say('That word could not be saved. Try again.')}};
 
 /* ---------- options ---------- */
-function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;$('copyst').textContent=store0.copy().ok?'Second copy on this device: saved.':'Second copy on this device: not available here, so copy a backup before you close the app.';$('catch2').disabled=!S.decks.size;drawVoice()}
-let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
+function drawOptions(){$('perday').value=S.opt.perDay;$('order').value=S.opt.order;$('dir').value=S.opt.dir;$('copyst').textContent=store0.copy().ok?'Second copy on this device: saved.':'Second copy on this device: not available here, so copy a backup before you close the app.';$('catch2').disabled=!S.decks.size;if(ready)pack();drawVoice()}
+let ow=0;$('options').addEventListener('change',()=>{const n=Math.round(+$('perday').value);S.opt={perDay:Number.isFinite(n)?Math.min(100,Math.max(0,n)):10,order:$('order').value,dir:$('dir').value};drawOptions();clearTimeout(ow);ow=setTimeout(async()=>{try{await db.doc('meta/options').set({...S.opt});pack();say('Options saved.')}catch{say('Your options could not be saved. Try again.')}},400)});
 
 /* ---------- backup ---------- */
 const pipe=async(b,T)=>new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(T)).arrayBuffer());
 const packed=async()=>{await flush();const t=JSON.stringify({flashcards:1,saved:new Date().toISOString(),data:store0.dump()});if(!window.CompressionStream)return t;const u=await pipe(new TextEncoder().encode(t),new CompressionStream('gzip'));let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode(...u.subarray(i,i+8192));return'FLASH1:'+btoa(s)};
-let bk='';const copyBk=()=>{const b=$('bpaste');b.value=bk;b.focus();b.select();let ok=false;try{ok=document.execCommand('copy')}catch{}say(ok?'Backup copied. Paste it into your Flashcard backups page.':'The backup is in the box below. Select it all and copy it.',!ok);if(ok)b.value=''};
-$('bcopy').onclick=async()=>{bk=await packed();copyBk()};
+let bk='';const copyBk=()=>{const b=$('bpaste');b.value=bk;b.focus();b.setSelectionRange(0,bk.length);let ok=false;try{ok=document.execCommand('copy')}catch{}const tell=ok=>{say(ok?'Backup copied. Paste it into your Flashcard backups page.':'The backup is in the box under Backup. Select it all and copy it.',!ok);if(ok){b.value='';b.blur()}};if(ok||!navigator.clipboard?.writeText)tell(ok);else navigator.clipboard.writeText(bk).then(()=>tell(true),()=>tell(false))};
+const pack=()=>{bk='';packed().then(x=>bk=x).catch(()=>{})};
+$('bcopy').onclick=async()=>{if(!bk)bk=await packed();copyBk()};
 async function unpack(t){let o;t=t.trim();try{const m=t.match(/FLASH1:([A-Za-z0-9+/=\s]+)/);if(m)t=new TextDecoder().decode(await pipe(Uint8Array.from(atob(m[1].replace(/\s/g,'')),c=>c.charCodeAt(0)),new DecompressionStream('gzip')));o=JSON.parse(t)}catch{}const d=o?.flashcards===1&&o.data;if(!d||Object.entries(d).some(([k,v])=>!/^(decks|cards|prog|meta)\/[\w-]+$/.test(k)||!v||typeof v!=='object')){say('That isn’t a flashcard backup.');return}
   const n=Object.values(d).reduce((a,x)=>a+(Array.isArray(x.c)?x.c.length:0),0);dlg.innerHTML=`<form method="dialog"><h2 id="dlgt">Restore this backup?</h2><p>It has ${n} cards, saved ${esc(String(o.saved||'').slice(0,10))}. It replaces everything here now.</p><div class="row"><button class="main" value="y">Restore</button><button value="n">Cancel</button></div></form>`;
   dlg.onclose=async()=>{dlg.onclose=null;if(dlg.returnValue!=='y')return;try{localStorage.removeItem(LS);dirty.clear();await store0.load(d);location.hash='today';location.reload()}catch{say('The backup could not be restored. Try again.')}};dlg.returnValue='';dlg.showModal()}
@@ -344,7 +358,7 @@ const V=['today','cards','add','options'];
 const view=()=>V.includes(location.hash.slice(1))?location.hash.slice(1):'today';
 function draw(){if(sess)return;$('date').textContent=new Date().toLocaleDateString('en',{weekday:'long',day:'numeric',month:'long'});const v=view();v==='today'?drawToday():v==='cards'?drawCards():v==='options'&&drawOptions()}
 function route(){if(sess)return;const v=view();V.forEach(x=>$(x).hidden=x!==v);document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));draw()}
-addEventListener('hashchange',()=>{if(!sess)scrollTo(0,0);route()});
+addEventListener('hashchange',()=>{if($('note').textContent.startsWith('The backup is in'))say('');if(!sess)scrollTo(0,0);route()});
 
 /* ---------- opening ---------- */
 function restore(){try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(!x)return;let n=0;for(const[id,l]of Object.entries(x.o||{}))for(const[i,p]of l)if(p?.length&&S.prog.has(id)&&(p[6]||0)>(S.prog.get(id)[i]?.[6]||0)){S.prog.get(id)[i]=p;mark(id,i);n++}
@@ -358,8 +372,8 @@ async function boot(){
   const plain=x=>JSON.parse(JSON.stringify(x));
   db.collection('decks').onSnapshot(s=>{if(s.metadata.fromCache)return;S.decks=new Map(s.docs.map(d=>[d.id,{...d.data(),id:d.id}]).sort((a,b)=>(a[1].added||0)-(b[1].added||0)));arrive('decks',s.metadata)},fail);
   db.collection('cards').onSnapshot(s=>{if(s.metadata.fromCache)return;S.cards=new Map(s.docs.map(d=>[d.id,d.data()]));arrive('cards',s.metadata)},fail);
-  db.collection('prog').onSnapshot(s=>{if(s.metadata.fromCache)return;for(const d of s.docs){const mine=S.prog.get(d.id)||{},theirs=plain(d.data().p||{});for(const i in mine)if((mine[i]?.[6]||0)>(theirs[i]?.[6]||0)||dirty.get(d.id)?.has(+i))theirs[i]=mine[i];S.prog.set(d.id,theirs)}arrive('prog',s.metadata)},fail);
-  db.doc('meta/stats').onSnapshot(s=>{if(s.metadata.fromCache)return;statsExists=s.exists;const d=plain(s.data()?.d||{}),t=today(),m=S.days[t];S.days=d;if(m&&(statDirty||m.n+m.r>(d[t]?.n||0)+(d[t]?.r||0)))S.days[t]=m;arrive('stats',s.metadata)},fail);
+  db.collection('prog').onSnapshot(s=>{if(s.metadata.fromCache)return;for(const d of s.docs){const mine=S.prog.get(d.id)||{},theirs=plain(d.data().p||{});for(const i in mine)if((mine[i]?.[6]||0)>(theirs[i]?.[6]||0)||dirty.get(d.id)?.has(+i)||going.get(d.id)?.has(+i))theirs[i]=mine[i];S.prog.set(d.id,theirs)}arrive('prog',s.metadata)},fail);
+  db.doc('meta/stats').onSnapshot(s=>{if(s.metadata.fromCache)return;statsExists=s.exists;const d=plain(s.data()?.d||{}),t=today(),m=S.days[t];S.days=d;if(m&&(statDirty||going.has('stats')||m.n+m.r>(d[t]?.n||0)+(d[t]?.r||0)))S.days[t]=m;arrive('stats',s.metadata)},fail);
   db.doc('meta/options').onSnapshot(s=>{if(s.metadata.fromCache)return;S.opt={...S.opt,...(s.data()||{})};arrive('options',s.metadata)},fail)}
 boot();
 }
