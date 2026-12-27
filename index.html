@@ -132,7 +132,7 @@ function merge3(b,l,r,at=''){if(same(l,b))return r;if(same(r,b)||same(l,r))retur
   return l}
 const cloud=(()=>{const KEY='flashcards-online',API='https://api.github.com/repos/',FILE={cards:/^(decks|cards)\//,progress:/^(prog|meta)\//},sha={};
   let conf=null,run=null,again=false,timer=0,first=0,st={state:'off'};
-  const readConf=t=>{const m=/^#?online=([\w.-]+\/[\w.-]+):(\w+)$/.exec(t||'');return m&&{repo:m[1],key:m[2]}};
+  const readConf=t=>{t=t||'';for(let i=0;i<3;i++)try{t=decodeURIComponent(t)}catch{}const m=/^#?online=([\w.-]+\/[\w.-]+):(\w+)\/?\s*$/.exec(t);return m&&{repo:m[1],key:m[2]}};
   const show=(state,msg='')=>{st={state,msg,at:state==='ok'?new Date():st.at};drawOnline()};
   const err=(m,x={})=>Object.assign(Error(m),{plain:true},x);
   async function api(path,o={}){const c=new AbortController(),t=setTimeout(()=>c.abort(),20000);let r;
@@ -168,12 +168,13 @@ const cloud=(()=>{const KEY='flashcards-online',API='https://api.github.com/repo
   const soon=()=>{if(!conf)return;const n=Date.now();first=first||n;clearTimeout(timer);timer=setTimeout(()=>sync(),Math.max(0,Math.min(8000,first+45000-n)))};
   store0.onchange(soon);
   const keepConf=()=>{try{conf?localStorage.setItem(KEY,JSON.stringify(conf)):localStorage.removeItem(KEY)}catch{}};
-  const h=readConf(location.hash);if(h){conf=h;keepConf();history.replaceState(null,'',location.pathname+location.search+'#today')}else try{conf=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}
-  return{on:()=>!!conf,status:()=>st,repo:()=>conf?.repo,sync,link:()=>conf&&location.href.split(/[?#]/)[0]+'#online='+conf.repo+':'+conf.key,
+  const raw=location.hash,came=/online/i.test(raw)?'B: the link arrived in a form this page can’t read ('+raw.replace(/github_pat_\w+/g,m=>'key of '+m.length+' characters').replace(/[A-Za-z0-9_]{12,}/g,m=>'['+m.length+' characters]').slice(0,140)+')':raw.length>1?'C: the link arrived with a different ending':'A: the link arrived without its ending';
+  const h=readConf(raw);if(h){conf=h;keepConf();history.replaceState(null,'',location.pathname+location.search+'#today')}else try{conf=JSON.parse(localStorage.getItem(KEY)||'null')}catch{}
+  return{came,on:()=>!!conf,isLink:()=>!!readConf(location.hash),status:()=>st,repo:()=>conf?.repo,sync,link:()=>conf&&location.href.split(/[?#]/)[0]+'#online='+conf.repo+':'+conf.key,
     connect:async(repo,key)=>{const old=conf;conf={repo,key};for(const f in sha)delete sha[f];try{await check()}catch(e){conf=old;throw e}if(old?.repo!==repo)for(const f in FILE)await store0.setBase(f,{});keepConf();return sync(true)},
     off:async()=>{conf=null;clearTimeout(timer);keepConf();for(const f in FILE)await store0.setBase(f,{});for(const f in sha)delete sha[f];show('off')}}})();
 function drawOnline(){const s=cloud.status(),on=cloud.on(),w=$('onst');if(!w)return;
-  w.textContent=!on?'Off. Your cards are only on this device.':s.state==='busy'?'Saving…':s.state==='bad'?'Not saved online yet. '+s.msg+' Your answers are kept here, and it will try again.':s.at?`Saved online at ${s.at.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})}, in ${cloud.repo()}.`:'Connecting…';
+  w.textContent=!on?'Off. Your cards are only on this device.'+(window.top!==window?' Code '+cloud.came+'. Page version 3.':' Page version 3.'):s.state==='busy'?'Saving…':s.state==='bad'?'Not saved online yet. '+s.msg+' Your answers are kept here, and it will try again.':s.at?`Saved online at ${s.at.toLocaleTimeString('en',{hour:'2-digit',minute:'2-digit'})}, in ${cloud.repo()}.`:'Connecting…';
   $('onform').hidden=on;$('onrow').hidden=!on;
   const b=$('cloudbad');b.hidden=!(on&&s.state==='bad'&&ready);b.textContent='Not saved online yet. '+(s.msg||'')+' Keep this page open until it is saved.'}
 
@@ -428,7 +429,7 @@ const V=['today','cards','add','options'];
 const view=()=>V.includes(location.hash.slice(1))?location.hash.slice(1):'today';
 function draw(){if(sess)return;$('date').textContent=new Date().toLocaleDateString('en',{weekday:'long',day:'numeric',month:'long'});const v=view();v==='today'?drawToday():v==='cards'?drawCards():v==='options'&&drawOptions()}
 function route(){if(sess)return;const v=view();V.forEach(x=>$(x).hidden=x!==v);document.querySelectorAll('nav a').forEach(a=>a.hash==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));draw()}
-addEventListener('hashchange',()=>{if($('note').textContent.startsWith('The backup is in'))say('');if(!sess)scrollTo(0,0);route()});
+addEventListener('hashchange',()=>{if(cloud.isLink()){location.reload();return}if($('note').textContent.startsWith('The backup is in'))say('');if(!sess)scrollTo(0,0);route()});
 
 /* ---------- opening ---------- */
 function restore(){try{const x=JSON.parse(localStorage.getItem(LS)||'null');if(!x)return;let n=0;for(const[id,l]of Object.entries(x.o||{}))for(const[i,p]of l)if(p?.length&&S.prog.has(id)&&(p[6]||0)>(S.prog.get(id)[i]?.[6]||0)){S.prog.get(id)[i]=p;mark(id,i);n++}
